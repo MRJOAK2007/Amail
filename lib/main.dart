@@ -1,0 +1,2806 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:enough_mail/enough_mail.dart' show MimeMessage;
+import 'mail_service.dart';
+import 'file_utils.dart';
+import 'mail_html_view.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // 任何构建异常降级为可读错误占位，避免整 App 闪退（release 默认灰屏后会退出）。
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: SingleChildScrollView(
+          child: Text(
+            '内容显示异常：${details.exceptionAsString()}',
+            style: const TextStyle(color: Colors.red, fontSize: 13),
+          ),
+        ),
+      ),
+    );
+  };
+  final prefs = await SharedPreferences.getInstance();
+  final themeNotifier = ValueNotifier<ThemeMode>(_loadThemeMode(prefs));
+  runApp(AmailApp(prefs: prefs, themeNotifier: themeNotifier));
+}
+
+const String appName = 'Amail';
+const String appVersion = '1.0.0';
+const String githubUrl = 'https://github.com/MRJOAK2007/Amail';
+const String _releasesApi = 'https://api.github.com/repos/MRJOAK2007/Amail/releases/latest';
+const String _kThemeMode = 'theme_mode';
+
+// Google Material You 风格主色
+const Color gBlue = Color(0xFF1A73E8);
+const Color gBlueDark = Color(0xFF8AB4F8);
+const Color gRed = Color(0xFFEA4335);
+const Color gGreen = Color(0xFF34A853);
+const Color gYellow = Color(0xFFFBBC04);
+
+ThemeMode _loadThemeMode(SharedPreferences prefs) {
+  final idx = prefs.getInt(_kThemeMode);
+  if (idx == null || idx < 0 || idx > 2) return ThemeMode.system;
+  return ThemeMode.values[idx];
+}
+
+void _saveThemeMode(SharedPreferences prefs, ThemeMode mode) {
+  prefs.setInt(_kThemeMode, mode.index);
+}
+
+class AmailApp extends StatelessWidget {
+  final SharedPreferences prefs;
+  final ValueNotifier<ThemeMode> themeNotifier;
+
+  const AmailApp({Key? key, required this.prefs, required this.themeNotifier}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: themeNotifier,
+      builder: (context, mode, _) {
+        return MaterialApp(
+          title: appName,
+          debugShowCheckedModeBanner: false,
+          themeMode: mode,
+          theme: _buildTheme(Brightness.light),
+          darkTheme: _buildTheme(Brightness.dark),
+          home: AmailEntry(prefs: prefs, themeNotifier: themeNotifier),
+        );
+      },
+    );
+  }
+
+  ThemeData _buildTheme(Brightness brightness) {
+    final isDark = brightness == Brightness.dark;
+    final scheme = ColorScheme.fromSeed(
+      seedColor: gBlue,
+      brightness: brightness,
+      primary: isDark ? gBlueDark : gBlue,
+    );
+    return ThemeData(
+      useMaterial3: true,
+      brightness: brightness,
+      colorScheme: scheme,
+      // 统一丝滑页面转场
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: _SmoothPageTransitionsBuilder(),
+          TargetPlatform.iOS: _SmoothPageTransitionsBuilder(),
+        },
+      ),
+      scaffoldBackgroundColor: isDark ? const Color(0xFF121212) : Colors.white,
+      appBarTheme: AppBarTheme(
+        centerTitle: false,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: isDark ? const Color(0xFF121212) : Colors.white,
+        foregroundColor: isDark ? Colors.white : const Color(0xFF202124),
+        titleTextStyle: TextStyle(
+          fontSize: 20,
+          fontWeight: FontWeight.w500,
+          color: isDark ? Colors.white : const Color(0xFF202124),
+          fontFamily: 'Roboto',
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+        elevation: 0,
+        indicatorColor: isDark ? const Color(0xFF2A3A4A) : const Color(0xFFD3E3FD),
+        labelTextStyle: MaterialStateProperty.resolveWith((states) => TextStyle(
+          fontSize: 12,
+          color: states.contains(MaterialState.selected)
+              ? (isDark ? gBlueDark : gBlue)
+              : (isDark ? Colors.grey.shade400 : Colors.grey.shade600),
+        )),
+      ),
+      cardTheme: CardTheme(
+        color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+        filled: true,
+        fillColor: isDark ? const Color(0xFF1E1E1E) : const Color(0xFFF8F9FA),
+      ),
+      dividerTheme: DividerThemeData(
+        color: isDark ? Colors.white.withOpacity(0.08) : const Color(0xFFE8EAED),
+        thickness: 1,
+        space: 1,
+      ),
+      listTileTheme: ListTileThemeData(
+        iconColor: isDark ? gBlueDark : gBlue,
+      ),
+    );
+  }
+}
+
+// 丝滑页面转场：淡入 + 轻微上移，曲线顺滑且时长短
+class _SmoothPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _SmoothPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(PageRoute<T> route, BuildContext context,
+      Animation<double> animation, Animation<double> secondaryAnimation, Widget child) {
+    final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(begin: const Offset(0, 0.03), end: Offset.zero)
+            .animate(curved),
+        child: child,
+      ),
+    );
+  }
+}
+
+class AmailEntry extends StatefulWidget {
+  final SharedPreferences prefs;
+  final ValueNotifier<ThemeMode> themeNotifier;
+
+  const AmailEntry({Key? key, required this.prefs, required this.themeNotifier}) : super(key: key);
+
+  @override
+  State<AmailEntry> createState() => _AmailEntryState();
+}
+
+class _AmailEntryState extends State<AmailEntry> {
+  late final MailStore _store;
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _store = MailStore(widget.prefs);
+    _ready = true;
+  }
+
+  void _refresh() => setState(() {});
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_ready) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (!_store.isLoggedIn) {
+      return LoginScreen(store: _store, onDone: _refresh);
+    }
+    return MailHome(
+      store: _store,
+      prefs: widget.prefs,
+      themeNotifier: widget.themeNotifier,
+      onAuthChanged: _refresh,
+    );
+  }
+}
+
+enum MailFolder { inbox, sent, trash, unread, starred }
+
+class Account {
+  final String email;
+  final String provider;
+  final String authType;
+  final String password;
+  final String imapHost;
+  final String imapPort;
+  final String smtpHost;
+  final String smtpPort;
+  final Color color;
+
+  const Account({
+    required this.email,
+    required this.provider,
+    required this.authType,
+    required this.password,
+    required this.imapHost,
+    required this.imapPort,
+    required this.smtpHost,
+    required this.smtpPort,
+    this.color = gBlue,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'email': email,
+        'provider': provider,
+        'authType': authType,
+        'password': password,
+        'imapHost': imapHost,
+        'imapPort': imapPort,
+        'smtpHost': smtpHost,
+        'smtpPort': smtpPort,
+        'color': color.value,
+      };
+
+  factory Account.fromJson(Map<String, dynamic> m) => Account(
+        email: m['email'] ?? '',
+        provider: m['provider'] ?? '',
+        authType: m['authType'] ?? '授权码',
+        password: m['password'] ?? '',
+        imapHost: m['imapHost'] ?? '',
+        imapPort: m['imapPort'] ?? '993',
+        smtpHost: m['smtpHost'] ?? '',
+        smtpPort: m['smtpPort'] ?? '465',
+        color: Color(m['color'] ?? gBlue.value),
+      );
+}
+
+/// 根据邮箱地址的域名识别服务商。
+String providerForEmail(String email) {
+  final d = email.contains('@') ? email.split('@').last.toLowerCase() : '';
+  if (d == 'qq.com' || d.endsWith('.qq.com') || d == 'foxmail.com') return 'QQ 邮箱';
+  if (d == '163.com' || d == '126.com' || d == 'yeah.net') return '网易邮箱';
+  if (d == 'gmail.com' || d == 'googlemail.com') return 'Gmail';
+  if (d == 'outlook.com' || d == 'hotmail.com' || d == 'live.com' || d == 'msn.com' ||
+      d.endsWith('.outlook.com') || d.endsWith('.hotmail.com') || d.endsWith('.live.com')) return 'Outlook';
+  if (d == 'aliyun.com') return '阿里云邮箱';
+  if (d == '139.com') return '139 邮箱';
+  return '其他邮箱';
+}
+
+
+/// 把服务器/网络的原始异常翻译成用户能看懂并知道怎么处理的中文提示。
+/// 返回首句为原因，第二句为解决办法；末尾保留精简的原始信息便于排查。
+String describeMailError(Object e) {
+  final raw = e.toString()
+      .replaceAll('MailException:', ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  final lower = raw.toLowerCase();
+  String reason;
+  String advice;
+
+  // 认证失败：服务器原文里带 A1 NO / [AUTHENTICATIONFAILED] / 535 等标志。
+  // 这类错误最常见，优先判断，避免被通用的 ' no ' 分支抢走。
+  final authFailed = lower.contains('authenticationfailed') ||
+      lower.contains('authentication failed') ||
+      lower.contains('auth failed') ||
+      lower.contains('authenticate failed') ||
+      lower.contains('invalid credentials') ||
+      lower.contains('login failed') || lower.contains('login fail') ||
+      lower.contains('login error') || lower.contains('password is incorrect') ||
+      lower.contains('invalid password') ||
+      lower.contains('535') ||
+      lower.contains('授权码') ||
+      lower.contains('密码错误') ||
+      lower.contains('认证失败') ||
+      lower.contains('登录失败') ||
+      (lower.contains('login') && lower.contains(' no '));
+  final imapRejected = RegExp(r'\ba001\s+(no|bad)\b').hasMatch(lower) ||
+      lower.startsWith('no ') ||
+      lower.contains(' no [');
+
+  if (lower.contains('timeout') || lower.contains('timed out')) {
+    reason = '连接超时';
+    advice = '请检查网络后重试';
+  } else if (lower.contains('handshake') || lower.contains('certificate') ||
+      lower.contains('bad certificate') || lower.contains('tls') ||
+      lower.contains('ssl')) {
+    reason = '加密连接建立失败';
+    advice = '请检查网络环境（代理/VPN）后重试';
+  } else if (lower.contains('socket') || lower.contains('failed host lookup') ||
+      lower.contains('network is unreachable') || lower.contains('connection refused') ||
+      lower.contains('failed host') || lower.contains('errno')) {
+    reason = '无法连接到邮件服务器';
+    advice = '请检查网络，或核对高级设置里的服务器地址';
+  } else if (lower.contains('unsafe login') || lower.contains('unsafe')) {
+    reason = '被对方服务器拒绝登录';
+    advice = '请登录网页版邮箱，在设置中开启 IMAP/SMTP 服务后再试';
+  } else if (lower.contains('basic authentication is disabled') ||
+      lower.contains('5.7.139') || lower.contains('oauth')) {
+    reason = '该账号不支持密码登录';
+    advice = '微软个人账号需使用 OAuth 授权，本版本暂不支持；请改用企业或学校账号';
+  } else if (authFailed) {
+    reason = '邮箱或授权码不正确';
+    if (lower.contains('service is not open') || lower.contains('not open') ||
+        lower.contains('服务未开启') || lower.contains('未开启')) {
+      advice = '请先在邮箱网页版「设置」中开启 IMAP/SMTP 服务，并使用授权码（非登录密码）';
+    } else {
+      advice = '授权码不是登录密码，请到邮箱网页版设置中重新生成并开启 IMAP/SMTP 服务';
+    }
+  } else if (imapRejected || lower.contains(' no ')) {
+    reason = '服务器拒绝了本次登录';
+    advice = '请确认邮箱已开启 IMAP/SMTP 服务，且使用的是授权码而非登录密码';
+  } else {
+    reason = '操作失败';
+    advice = '请稍后重试';
+  }
+  // 去掉响应行里的命令序号前缀（a001），只保留服务器真正的提示文本
+  final detailRaw = raw.replaceFirst(RegExp(r'^a\d+\s+', caseSensitive: false), '');
+  final detail = detailRaw.length > 110 ? '${detailRaw.substring(0, 110)}…' : detailRaw;
+  return '$reason，$advice。（$detail）';
+}
+
+// 根据邮箱地址/服务商名自动识别服务商，返回品牌 logo 资源路径
+String? providerLogo(String value) {
+  final s = value.toLowerCase();
+  // QQ 邮箱（含中文服务商名与域名）
+  if (s.contains('qq') || s.contains('foxmail')) return 'assets/icons/qqmail.png';
+  // 网易邮箱（163 / 126 / yeah）
+  if (s.contains('163') || s.contains('126') || s.contains('yeah') || s.contains('网易')) {
+    return 'assets/icons/163.png';
+  }
+  // Gmail
+  if (s.contains('gmail') || s.contains('google')) return 'assets/icons/gmail.png';
+  // Outlook（优先于通用 microsoft）
+  if (s.contains('outlook') || s.contains('hotmail') || s.contains('office365') ||
+      s.contains('live.com') || s.contains('msn')) return 'assets/icons/outlook.png';
+  // 阿里云邮箱
+  if (s.contains('aliyun') || s.contains('阿里云')) return 'assets/icons/aliyun.png';
+  // 139 邮箱
+  if (s.contains('139') || s.contains('中国移动')) return 'assets/icons/139mail.png';
+  // 通用微软（非邮箱场景）
+  if (s.contains('microsoft') || s.contains('微软')) return 'assets/icons/microsoft.png';
+  // 微信（保留兼容）
+  if (s.contains('weixin') || s.contains('wechat') || s.contains('微信')) return 'assets/icons/wechat.png';
+  return null;
+}
+
+// 服务商头像：有品牌 logo 显示 logo，否则显示首字母圆形头像
+Widget providerAvatar(String value, {double size = 40, Color? fallback}) {
+  final logo = providerLogo(value);
+  if (logo != null) {
+    return ClipOval(
+      child: Image.asset(logo, width: size, height: size, fit: BoxFit.cover),
+    );
+  }
+  final c = fallback ?? gBlue;
+  final ch = value.trim().isNotEmpty ? value.trim().substring(0, 1).toUpperCase() : '?';
+  return CircleAvatar(
+    radius: size / 2,
+    backgroundColor: c.withOpacity(0.15),
+    child: Text(ch, style: TextStyle(color: c, fontWeight: FontWeight.bold, fontSize: size * 0.42)),
+  );
+}
+
+/// Amail 品牌标识：自带「Amail」字样。
+/// 浅色模式保留原深蓝，深色模式把图形与文字一起染成白色。
+class AmailLogo extends StatelessWidget {
+  const AmailLogo({super.key, this.width = 160});
+
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    // 原图 600×651，按此比例计算高度，避免拉伸。
+    final height = width * 651 / 600;
+    return Image.asset(
+      'assets/icons/app_logo.png',
+      width: width,
+      height: height,
+      fit: BoxFit.contain,
+      color: isDark ? Colors.white : null,
+      colorBlendMode: isDark ? BlendMode.srcIn : null,
+    );
+  }
+}
+
+class Risk {
+  final int score;
+  final String level;
+  final String reason;
+
+  const Risk(this.score, this.level, this.reason);
+
+  Color get color {
+    if (score < 30) return gGreen;
+    if (score < 60) return gYellow;
+    if (score < 80) return const Color(0xFFFF8F00);
+    return gRed;
+  }
+
+  Map<String, dynamic> toJson() => {'score': score, 'level': level, 'reason': reason};
+
+  factory Risk.fromJson(Map<String, dynamic> m) => Risk(
+        m['score'] ?? 0,
+        m['level'] ?? '正常',
+        m['reason'] ?? '',
+      );
+}
+
+class Mail {
+  final String id;
+  final String accountEmail;
+  final String from;
+  final String fromAddr;
+  final String subject;
+  final String body;
+  /// HTML 富文本正文（含图片/排版），无 HTML 时为空。
+  final String htmlBody;
+  final String time;
+  final Risk risk;
+  bool flagged;
+  bool read;
+  bool pinned;
+  DateTime? deletedAt;
+  final List<String> attachments;
+  final int? serverUid;
+  /// 附件文件名 → 服务器片段 fetchId（用于下载附件）。
+  final Map<String, String> attachmentIds;
+
+  Mail({
+    required this.id,
+    required this.accountEmail,
+    required this.from,
+    required this.fromAddr,
+    required this.subject,
+    required this.body,
+    this.htmlBody = '',
+    required this.time,
+    required this.risk,
+    this.flagged = false,
+    this.read = false,
+    this.pinned = false,
+    this.deletedAt,
+    this.attachments = const [],
+    this.serverUid,
+    this.attachmentIds = const {},
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'accountEmail': accountEmail,
+        'from': from,
+        'fromAddr': fromAddr,
+        'subject': subject,
+        'body': body,
+        'htmlBody': htmlBody,
+        'time': time,
+        'risk': risk.toJson(),
+        'flagged': flagged,
+        'read': read,
+        'pinned': pinned,
+        'deletedAt': deletedAt?.toIso8601String(),
+        'attachments': attachments,
+        'serverUid': serverUid,
+        'attachmentIds': attachmentIds,
+      };
+
+  factory Mail.fromJson(Map<String, dynamic> m) => Mail(
+        id: m['id'] ?? '',
+        accountEmail: m['accountEmail'] ?? '',
+        from: m['from'] ?? '',
+        fromAddr: m['fromAddr'] ?? '',
+        subject: m['subject'] ?? '',
+        body: m['body'] ?? '',
+        htmlBody: m['htmlBody'] ?? '',
+        time: m['time'] ?? '',
+        risk: Risk.fromJson(Map<String, dynamic>.from(m['risk'] ?? {})),
+        flagged: m['flagged'] ?? false,
+        read: m['read'] ?? false,
+        pinned: m['pinned'] ?? false,
+        deletedAt: m['deletedAt'] != null ? DateTime.tryParse(m['deletedAt']) : null,
+        attachments: (m['attachments'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+        serverUid: m['serverUid'],
+        attachmentIds: (m['attachmentIds'] as Map?)?.map(
+            (k, v) => MapEntry(k.toString(), v.toString())) ?? const {},
+      );
+
+  /// 从服务器拉取的原始数据构建本地邮件，并运行 AI 来源分析。
+  factory Mail.fromRaw(RawMail raw, String accountEmail) {
+    final time = _formatMailTime(raw.date);
+    return Mail(
+      id: 'srv_${accountEmail}_${raw.uid ?? raw.date.microsecondsSinceEpoch}',
+      accountEmail: accountEmail,
+      from: raw.from,
+      fromAddr: raw.fromAddr,
+      subject: raw.subject,
+      body: raw.body,
+      htmlBody: raw.htmlBody,
+      time: time,
+      risk: analyzeSource(raw.fromAddr, raw.from, raw.subject, raw.body),
+      flagged: raw.isFlagged,
+      read: raw.isRead,
+      attachments: raw.attachments,
+      serverUid: raw.uid,
+      attachmentIds: raw.attachmentIds,
+    );
+  }
+}
+
+String _formatMailTime(DateTime dt) {
+  final now = DateTime.now();
+  final sameDay = now.year == dt.year && now.month == dt.month && now.day == dt.day;
+  final hh = dt.hour.toString().padLeft(2, '0');
+  final mm = dt.minute.toString().padLeft(2, '0');
+  if (sameDay) return '$hh:$mm';
+  final yesterday = now.subtract(const Duration(days: 1));
+  if (yesterday.year == dt.year && yesterday.month == dt.month && yesterday.day == dt.day) {
+    return '昨天';
+  }
+  return '${dt.month}月${dt.day}日';
+}
+
+Risk analyzeSource(String fromAddr, String fromName, String subject, String body) {
+  final lower = fromAddr.toLowerCase();
+  final domain = lower.contains('@') ? lower.split('@').last : lower;
+  int score = 0;
+  final reasons = <String>[];
+
+  const trusted = [
+    'gmail.com', 'qq.com', '163.com', 'outlook.com',
+    'github.com', 'apple.com', 'company.com', '10086.cn'
+  ];
+  if (trusted.any((d) => domain.endsWith(d))) {
+    score += 5;
+    reasons.add('发信域名为常见可信服务商');
+  } else {
+    score += 28;
+    reasons.add('发信域名非主流服务商，需留意');
+  }
+
+  const suspicious = ['urgent', 'verify', 'password', 'bank', 'pay', 'invoice', 'win', 'prize', 'login'];
+  final text = '$subject $body'.toLowerCase();
+  for (final k in suspicious) {
+    if (text.contains(k)) {
+      score += 12;
+      reasons.add('包含敏感词“$k”');
+    }
+  }
+
+  if ((fromName.contains('银行') || fromName.toLowerCase().contains('bank')) &&
+      !domain.contains('bank')) {
+    score += 22;
+    reasons.add('显示名声称银行，但发信域名不匹配');
+  }
+
+  if (score > 100) score = 100;
+  if (score < 0) score = 0;
+
+  late final String level;
+  if (score < 30) {
+    level = '正常';
+  } else if (score < 60) {
+    level = '关注';
+  } else if (score < 80) {
+    level = '可疑';
+  } else {
+    level = '高危';
+  }
+  return Risk(score, level, reasons.join('；'));
+}
+
+class MailStore {
+  static const int autoDeleteDays = 15;
+  static const String _kLoggedIn = 'logged_in';
+  static const String _kAccounts = 'accounts';
+  static const String _kInbox = 'inbox';
+  static const String _kSent = 'sent';
+  static const String _kTrash = 'trash';
+
+  final SharedPreferences _prefs;
+  final List<Account> accounts = [];
+  final List<Mail> inbox = [];
+  final List<Mail> sent = [];
+  final List<Mail> trash = [];
+  bool isLoggedIn = false;
+
+  /// 真实邮箱内核服务（IMAP 收信 + SMTP 发信）。
+  final MailService mailService = MailService();
+
+  /// 原始邮件缓存：mail.id → MimeMessage，用于附件下载与服务器标记操作。
+  final Map<String, MimeMessage> mimeCache = {};
+
+  /// 正式版只允许真实账号：必须有密码（授权码）与收信服务器。
+  /// 登录时已用真实服务器验证过凭据。
+  static bool isRealAccount(Account a) =>
+      a.password.isNotEmpty && a.imapHost.isNotEmpty;
+
+  // 兼容旧的内部调用
+  static bool _isRealAccount(Account a) => isRealAccount(a);
+
+  /// 正式版账号全部为真实账号。
+  bool get hasRealAccount => accounts.isNotEmpty;
+
+  /// 旧版"快捷登录"留下的演示账号（假邮箱、无授权码）。
+  static bool _isLegacyDemoAccount(Account a) =>
+      a.authType == '快捷登录' || a.provider.contains('快捷登录');
+
+  /// 旧版塞入的演示邮件，ID 形如 "12d3"。
+  static final RegExp _legacyDemoMailId = RegExp(r'^\d{2}d[1-8]$');
+
+  MailStore(this._prefs) {
+    _load();
+  }
+
+  void _load() {
+    isLoggedIn = _prefs.getBool(_kLoggedIn) ?? false;
+    _decodeList(_prefs.getString(_kAccounts)).forEach((m) => accounts.add(Account.fromJson(m)));
+    _decodeList(_prefs.getString(_kInbox)).forEach((m) => inbox.add(Mail.fromJson(m)));
+    _decodeList(_prefs.getString(_kSent)).forEach((m) => sent.add(Mail.fromJson(m)));
+    _decodeList(_prefs.getString(_kTrash)).forEach((m) => trash.add(Mail.fromJson(m)));
+    _purgeLegacyDemo();
+    purgeExpired();
+    save();
+  }
+
+  /// 从旧版本升级：清除演示账号与演示邮件，正式版不再保留任何假数据。
+  void _purgeLegacyDemo() {
+    final demoMails = accounts.where(_isLegacyDemoAccount).map((a) => a.email).toSet();
+    accounts.removeWhere(_isLegacyDemoAccount);
+    bool isDemoMail(Mail m) =>
+        demoMails.contains(m.accountEmail) || _legacyDemoMailId.hasMatch(m.id);
+    inbox.removeWhere(isDemoMail);
+    sent.removeWhere(isDemoMail);
+    trash.removeWhere(isDemoMail);
+    // 没有任何账号时不保留登录状态
+    if (accounts.isEmpty) isLoggedIn = false;
+  }
+
+  List<Map<String, dynamic>> _decodeList(String? raw) {
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return decoded.whereType<Map<String, dynamic>>().toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  void save() {
+    _prefs.setBool(_kLoggedIn, isLoggedIn);
+    _prefs.setString(_kAccounts, jsonEncode(accounts.map((a) => a.toJson()).toList()));
+    _prefs.setString(_kInbox, jsonEncode(inbox.map((m) => m.toJson()).toList()));
+    _prefs.setString(_kSent, jsonEncode(sent.map((m) => m.toJson()).toList()));
+    _prefs.setString(_kTrash, jsonEncode(trash.map((m) => m.toJson()).toList()));
+  }
+
+  /// 登录成功。凭据在进入此方法前已通过真实服务器验证。
+  void completeLogin(List<Account> newAccounts) {
+    accounts
+      ..clear()
+      ..addAll(newAccounts);
+    isLoggedIn = true;
+    save();
+  }
+
+  /// 添加一个已验证的真实账号。
+  void addAccount(Account account) {
+    if (accounts.any((a) => a.email == account.email)) return;
+    accounts.add(account);
+    save();
+  }
+
+  /// 移除账号及其本地缓存，并断开与服务器的连接。
+  void removeAccount(String email) {
+    accounts.removeWhere((a) => a.email == email);
+    inbox.removeWhere((m) => m.accountEmail == email);
+    sent.removeWhere((m) => m.accountEmail == email);
+    trash.removeWhere((m) => m.accountEmail == email);
+    mailService.disconnect(email);
+    if (accounts.isEmpty) isLoggedIn = false;
+    save();
+  }
+
+  void logout() {
+    isLoggedIn = false;
+    save();
+  }
+
+  void toggleFlag(Mail mail) { mail.flagged = !mail.flagged; save(); }
+  void toggleFlagIfNeeded(Mail mail) { if (!mail.flagged) { mail.flagged = true; save(); } }
+  void togglePin(Mail mail) { mail.pinned = !mail.pinned; save(); }
+  void markRead(Mail mail) { mail.read = true; save(); }
+
+  void deleteMail(Mail mail) {
+    inbox.remove(mail);
+    sent.remove(mail);
+    mail.deletedAt = DateTime.now();
+    trash.insert(0, mail);
+    save();
+  }
+
+  void restoreMail(Mail mail) {
+    trash.remove(mail);
+    mail.deletedAt = null;
+    if (!inbox.contains(mail)) inbox.insert(0, mail);
+    save();
+  }
+
+  void permanentlyDelete(Mail mail) { trash.remove(mail); save(); }
+
+  int purgeExpired() {
+    final now = DateTime.now();
+    final before = trash.length;
+    trash.removeWhere((m) {
+      final d = m.deletedAt;
+      return d != null && now.difference(d).inDays >= autoDeleteDays;
+    });
+    if (before != trash.length) save();
+    return before - trash.length;
+  }
+
+  int daysLeft(Mail mail) {
+    final d = mail.deletedAt;
+    if (d == null) return autoDeleteDays;
+    final left = autoDeleteDays - DateTime.now().difference(d).inDays;
+    return left < 0 ? 0 : left;
+  }
+
+  // ---------------- 真实邮箱内核 ----------------
+
+  /// 最近一次同步失败的账号与原因，供界面提示。
+  String lastSyncError = '';
+
+  /// 服务器同步状态，供 UI 观察。
+  final ValueNotifier<String> syncStatus = ValueNotifier<String>('');
+
+  void _setStatus(String text) {
+    syncStatus.value = text;
+  }
+
+  Account? _accountByEmail(String email) {
+    for (final a in accounts) {
+      if (a.email == email) return a;
+    }
+    return null;
+  }
+
+  /// 用真实服务器验证账号凭据。成功返回 null，失败返回错误信息。
+  Future<String?> verifyAccount(Account account) async {
+    try {
+      _setStatus('正在连接 ${account.imapHost} …');
+      await mailService.verifyAccount(
+        email: account.email,
+        password: account.password,
+        imapHost: account.imapHost,
+        imapPort: int.tryParse(account.imapPort) ?? 993,
+        smtpHost: account.smtpHost,
+        smtpPort: int.tryParse(account.smtpPort) ?? 465,
+      );
+      _setStatus('验证成功');
+      return null;
+    } catch (e) {
+      _setStatus('验证失败');
+      return describeMailError(e);
+    }
+  }
+
+  /// 从真实服务器拉取某个账号的收件箱，合并进本地缓存。
+  /// 返回拉取到的邮件数量，失败抛出异常。
+  Future<int> fetchAccountInbox(Account account, {int count = 40}) async {
+    _setStatus('正在收取 ${account.email} …');
+    final raws = await mailService.fetchInbox(
+      email: account.email,
+      password: account.password,
+      imapHost: account.imapHost,
+      imapPort: int.tryParse(account.imapPort) ?? 993,
+      smtpHost: account.smtpHost,
+      smtpPort: int.tryParse(account.smtpPort) ?? 465,
+      count: count,
+    );
+    int added = 0;
+    for (final raw in raws) {
+      final mail = Mail.fromRaw(raw, account.email);
+      // 保留原始邮件对象，供附件下载与服务器标记操作复用
+      if (raw.source != null) mimeCache[mail.id] = raw.source!;
+      final idx = inbox.indexWhere((m) => m.id == mail.id);
+      if (idx == -1) {
+        inbox.insert(0, mail);
+        added++;
+      } else {
+        // 保留本地状态（标红/置顶/已读），仅更新服务器返回的基础信息
+        final old = inbox[idx];
+        mail.flagged = old.flagged || mail.flagged;
+        mail.pinned = old.pinned;
+        mail.read = old.read || mail.read;
+        inbox[idx] = mail;
+      }
+    }
+    save();
+    _setStatus('已同步 $added 封新邮件');
+    return added;
+  }
+
+  /// 从真实服务器拉取所有真实账号的收件箱。
+  Future<int> fetchAll({int count = 40}) async {
+    var total = 0;
+    lastSyncError = '';
+    for (final a in accounts) {
+      try {
+        total += await fetchAccountInbox(a, count: count);
+      } catch (e) {
+        lastSyncError = '${a.email}：${describeMailError(e)}';
+      }
+    }
+    if (lastSyncError.isNotEmpty) _setStatus('同步失败');
+    return total;
+  }
+
+  /// 真实 SMTP 发信。成功返回 null，失败返回错误信息。
+  Future<String?> sendMailAsync({
+    required String to,
+    required String subject,
+    required String body,
+    required String accountEmail,
+    List<String> attachmentPaths = const [],
+    List<String> attachmentNames = const [],
+  }) async {
+    final account = _accountByEmail(accountEmail);
+    if (account == null) return '找不到发件账号 $accountEmail';
+    try {
+      _setStatus('正在发送 …');
+      await mailService.sendMail(
+        email: account.email,
+        password: account.password,
+        imapHost: account.imapHost,
+        imapPort: int.tryParse(account.imapPort) ?? 993,
+        smtpHost: account.smtpHost,
+        smtpPort: int.tryParse(account.smtpPort) ?? 465,
+        to: to,
+        subject: subject.isEmpty ? '(无主题)' : subject,
+        body: body,
+        attachmentPaths: attachmentPaths,
+      );
+      final names = attachmentNames.isNotEmpty
+          ? attachmentNames
+          : attachmentPaths.map((p) => p.split(RegExp(r'[\\/]')).last).toList();
+      sent.insert(0, Mail(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        accountEmail: accountEmail,
+        from: '我',
+        fromAddr: accountEmail,
+        subject: subject.isEmpty ? '(无主题)' : subject,
+        body: '收件人：$to\n\n$body',
+        time: '刚刚',
+        risk: const Risk(0, '正常', '本机发出邮件'),
+        read: true,
+        attachments: names,
+      ));
+      save();
+      _setStatus('发送成功');
+      return null;
+    } catch (e) {
+      _setStatus('发送失败');
+      return describeMailError(e);
+    }
+  }
+
+  /// 标记已读同步到服务器（真实账号）。
+  void markReadSync(Mail mail) {
+    markRead(mail);
+    final a = _accountByEmail(mail.accountEmail);
+    if (a == null || !_isRealAccount(a) || mail.serverUid == null) return;
+    mailService.markSeen(
+      email: a.email, password: a.password,
+      imapHost: a.imapHost, imapPort: int.tryParse(a.imapPort) ?? 993,
+      smtpHost: a.smtpHost, smtpPort: int.tryParse(a.smtpPort) ?? 465,
+      uid: mail.serverUid!,
+    );
+  }
+
+  /// 标红同步到服务器（真实账号）。
+  void toggleFlagSync(Mail mail) {
+    toggleFlag(mail);
+    final a = _accountByEmail(mail.accountEmail);
+    if (a == null || !_isRealAccount(a) || mail.serverUid == null) return;
+    mailService.setFlagged(
+      email: a.email, password: a.password,
+      imapHost: a.imapHost, imapPort: int.tryParse(a.imapPort) ?? 993,
+      smtpHost: a.smtpHost, smtpPort: int.tryParse(a.smtpPort) ?? 465,
+      uid: mail.serverUid!, flagged: mail.flagged,
+    );
+  }
+
+  /// 删除同步到服务器：真实账号移到服务器回收站（可恢复），不永久删除。
+  void deleteMailSync(Mail mail) {
+    deleteMail(mail);
+    final a = _accountByEmail(mail.accountEmail);
+    final source = mimeCache[mail.id];
+    if (a == null || !_isRealAccount(a) || source == null) return;
+    mailService.deleteMail(
+      email: a.email, password: a.password,
+      imapHost: a.imapHost, imapPort: int.tryParse(a.imapPort) ?? 993,
+      smtpHost: a.smtpHost, smtpPort: int.tryParse(a.smtpPort) ?? 465,
+      message: source,
+    ).catchError((_) {});
+  }
+
+  /// 恢复同步到服务器：从回收站移回收件箱。
+  void restoreMailSync(Mail mail) {
+    restoreMail(mail);
+    final a = _accountByEmail(mail.accountEmail);
+    final source = mimeCache[mail.id];
+    if (a == null || !_isRealAccount(a) || source == null) return;
+    mailService.restoreMail(
+      email: a.email, password: a.password,
+      imapHost: a.imapHost, imapPort: int.tryParse(a.imapPort) ?? 993,
+      smtpHost: a.smtpHost, smtpPort: int.tryParse(a.smtpPort) ?? 465,
+      message: source,
+    ).catchError((_) {});
+  }
+
+  /// 下载邮件附件到本地，返回保存路径；失败抛出异常。
+  Future<String?> downloadAttachment(Mail mail, String fileName) async {
+    final a = _accountByEmail(mail.accountEmail);
+    final fetchId = mail.attachmentIds[fileName];
+    if (a == null || fetchId == null) return null;
+    var source = mimeCache[mail.id];
+    // 缓存未命中（如应用重启后）：先重新同步该账号，重建原始邮件缓存
+    if (source == null) {
+      await fetchAccountInbox(a);
+      source = mimeCache[mail.id];
+    }
+    if (source == null) return null;
+    final bytes = await mailService.fetchAttachmentBytes(
+      email: a.email, password: a.password,
+      imapHost: a.imapHost, imapPort: int.tryParse(a.imapPort) ?? 993,
+      smtpHost: a.smtpHost, smtpPort: int.tryParse(a.smtpPort) ?? 465,
+      message: source, fetchId: fetchId,
+    );
+    if (bytes.isEmpty) return null;
+    return await saveAttachment(fileName, bytes);
+  }
+
+  List<Mail> sortedInbox({String? accountEmail}) {
+    final list = accountEmail == null
+        ? List<Mail>.from(inbox)
+        : inbox.where((m) => m.accountEmail == accountEmail).toList();
+    list.sort((a, b) {
+      if (a.pinned != b.pinned) return a.pinned ? -1 : 1;
+      return 0;
+    });
+    return list;
+  }
+
+  int unreadCount({String? accountEmail}) => inbox
+      .where((m) => !m.read && (accountEmail == null || m.accountEmail == accountEmail))
+      .length;
+}
+
+// ---------------- 登录界面 ----------------
+
+class LoginScreen extends StatefulWidget {
+  final MailStore store;
+  final bool addMode;
+  final VoidCallback onDone;
+
+  const LoginScreen({Key? key, required this.store, this.addMode = false, required this.onDone}) : super(key: key);
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _imapHost = TextEditingController();
+  final _imapPort = TextEditingController(text: '993');
+  final _smtpHost = TextEditingController();
+  final _smtpPort = TextEditingController(text: '465');
+  String _provider = 'QQ 邮箱';
+  bool _obscure = true;
+  bool _advanced = false;
+  bool _busy = false;
+  bool _manualProvider = false;
+
+  /// 服务商预设：显示名 → 收发服务器与密码框标签、授权码获取说明。
+  /// 服务器地址均已实测可建立加密连接。
+  static const Map<String, Map<String, String>> presets = {
+    'QQ 邮箱': {
+      'imap': 'imap.qq.com', 'iport': '993', 'smtp': 'smtp.qq.com', 'sport': '465',
+      'auth': '授权码',
+      'help': '1. 电脑浏览器打开 mail.qq.com 并登录\n2. 进入「设置」→「账号」\n3. 开启「IMAP/SMTP 服务」\n4. 按提示用手机发短信验证，生成授权码（16 位字母）\n5. 把授权码填到上方密码框（不是 QQ 登录密码）',
+    },
+    '网易邮箱': {
+      'imap': 'imap.163.com', 'iport': '993', 'smtp': 'smtp.163.com', 'sport': '465',
+      'auth': '授权码',
+      'help': '1. 电脑浏览器打开 mail.163.com（126 邮箱为 mail.126.com）并登录\n2. 进入「设置」→「POP3/SMTP/IMAP」\n3. 开启 IMAP/SMTP 服务\n4. 新增授权码并复制\n5. 把授权码填到上方密码框（不是邮箱登录密码）',
+    },
+    'Gmail': {
+      'imap': 'imap.gmail.com', 'iport': '993', 'smtp': 'smtp.gmail.com', 'sport': '465',
+      'auth': '应用专用密码',
+      'help': '1. 打开 myaccount.google.com/security\n2. 开启「两步验证」\n3. 搜索并进入「应用专用密码」，生成一个（16 位）\n4. 去掉空格后填到上方密码框',
+    },
+    'Outlook': {
+      'imap': 'outlook.office365.com', 'iport': '993', 'smtp': 'smtp.office365.com', 'sport': '587',
+      'auth': '密码',
+      'help': '微软个人账号（@outlook / @hotmail / @live）自 2024 年 9 月 16 日起不再支持用密码登录 IMAP/SMTP，只接受 OAuth 授权，本版本暂不支持。\n\n企业或学校账号在管理员允许 IMAP 基本身份验证时可用账号密码登录。',
+    },
+    '阿里云邮箱': {
+      'imap': 'imap.aliyun.com', 'iport': '993', 'smtp': 'smtp.aliyun.com', 'sport': '465',
+      'auth': '密码',
+      'help': '登录网页版阿里邮箱，在「设置」中开启 IMAP/SMTP 服务，然后填写邮箱登录密码。',
+    },
+    '139 邮箱': {
+      'imap': 'imap.139.com', 'iport': '993', 'smtp': 'smtp.139.com', 'sport': '465',
+      'auth': '客户端授权码',
+      'help': '打开中国移动 139 邮箱 App 或网页版，在「设置」→「账户与安全」中开启 IMAP/SMTP 服务并设置客户端授权码，然后填到上方密码框。',
+    },
+    '其他邮箱': {
+      'imap': '', 'iport': '993', 'smtp': '', 'sport': '465',
+      'auth': '密码 / 授权码',
+      'help': '选择「其他邮箱」后，展开下方「高级：服务器设置」，填写该邮箱服务商提供的 IMAP 与 SMTP 服务器地址。',
+    },
+  };
+
+  /// 填入服务商的服务器配置。网易系按域名区分 163 / 126 / yeah。
+  void _applyPreset(String provider, {String? email}) {
+    final p = presets[provider]!;
+    var imap = p['imap']!;
+    var smtp = p['smtp']!;
+    final d = (email ?? '').contains('@') ? email!.split('@').last.toLowerCase() : '';
+    if (provider == '网易邮箱' && (d == '126.com' || d == 'yeah.net')) {
+      imap = 'imap.$d';
+      smtp = 'smtp.$d';
+    }
+    _imapHost.text = imap;
+    _imapPort.text = p['iport']!;
+    _smtpHost.text = smtp;
+    _smtpPort.text = p['sport']!;
+  }
+
+  void _selectProvider(String provider) {
+    setState(() {
+      _manualProvider = provider == '其他邮箱';
+      // 选择"其他邮箱"时需要手动填服务器，自动展开高级设置
+      if (provider == '其他邮箱') _advanced = true;
+      _provider = provider;
+      _applyPreset(provider, email: _email.text.trim());
+    });
+  }
+
+  /// 输入邮箱地址时自动识别服务商；用户手动点选后不再自动切换。
+  void _onEmailChanged(String value) {
+    if (_manualProvider || value.isEmpty) return;
+    final detected = providerForEmail(value.trim());
+    if (detected != _provider) {
+      setState(() {
+        _provider = detected;
+        // 用户已展开高级设置自行填写服务器时，只切换服务商名称，不覆盖其填写内容
+        if (!_advanced) _applyPreset(detected, email: value.trim());
+      });
+    }
+  }
+
+  Future<void> _showHelp() async {
+    final p = presets[_provider]!;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('如何获取${p['auth']}'),
+        content: SingleChildScrollView(child: Text(p['help']!, style: const TextStyle(height: 1.6))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('知道了')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showError(String title, String message) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(child: Text(message, style: const TextStyle(height: 1.5))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('确定')),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _applyPreset(_provider);
+  }
+
+  Account _makeAccount({required String email, required String provider, required String authType,
+      required String password, required String imapHost, required String imapPort,
+      required String smtpHost, required String smtpPort}) {
+    return Account(
+      email: email,
+      provider: provider,
+      authType: authType,
+      password: password,
+      imapHost: imapHost,
+      imapPort: imapPort,
+      smtpHost: smtpHost,
+      smtpPort: smtpPort,
+      color: Colors.primaries[email.hashCode.abs() % Colors.primaries.length],
+    );
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _busy = true);
+    final email = _email.text.trim();
+    final account = _makeAccount(
+      email: email,
+      provider: _provider,
+      authType: presets[_provider]!['auth']!,
+      password: _password.text.trim(),
+      imapHost: _imapHost.text.trim(),
+      imapPort: _imapPort.text.trim(),
+      smtpHost: _smtpHost.text.trim(),
+      smtpPort: _smtpPort.text.trim(),
+    );
+
+    if (_imapHost.text.trim().isEmpty || _smtpHost.text.trim().isEmpty) {
+      setState(() => _busy = false);
+      await _showError('服务器地址不完整', '请填写 IMAP 与 SMTP 服务器地址，可在服务商官网的帮助中心查到。');
+      return;
+    }
+
+    // 必须通过真实邮件服务器验证，才会登录或保存账号。
+    final error = await widget.store.verifyAccount(account);
+    if (!mounted) return;
+    if (error != null) {
+      setState(() => _busy = false);
+      await _showError(widget.addMode ? '添加失败' : '登录失败', error);
+      return;
+    }
+
+    if (widget.addMode) {
+      widget.store.addAccount(account);
+    } else {
+      widget.store.completeLogin([account]);
+    }
+    String? fetchError;
+    try {
+      await widget.store.fetchAccountInbox(account);
+    } catch (e) {
+      fetchError = describeMailError(e);
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    widget.onDone();
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(SnackBar(content: Text(widget.addMode ? '已添加 $email' : '已登录 $email')));
+    if (fetchError != null) {
+      messenger.showSnackBar(SnackBar(
+        content: Text('已登录，但收取邮件失败：$fetchError'),
+        backgroundColor: gRed,
+        duration: const Duration(seconds: 6),
+      ));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: widget.addMode
+          ? AppBar(title: const Text('添加邮箱'), leading: IconButton(
+              icon: const Icon(Icons.close), onPressed: () => Navigator.pop(context)))
+          : null,
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!widget.addMode) ...[
+                    const SizedBox(height: 24),
+                    const AmailLogo(width: 170),
+                    const SizedBox(height: 12),
+                    Text('一个 App，收下所有邮箱', textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline)),
+                    const SizedBox(height: 28),
+                  ],
+                  DropdownButtonFormField<String>(
+                    value: _provider,
+                    decoration: const InputDecoration(
+                        labelText: '邮箱服务商', prefixIcon: Icon(Icons.mail_outline)),
+                    isExpanded: true,
+                    items: presets.keys.map((k) => DropdownMenuItem<String>(
+                      value: k,
+                      child: Row(children: [
+                        providerAvatar(k, size: 22),
+                        const SizedBox(width: 12),
+                        Expanded(child: Text(k, overflow: TextOverflow.ellipsis)),
+                      ]),
+                    )).toList(),
+                    onChanged: (v) { if (v != null) _selectProvider(v); },
+                  ),
+                  if (_provider == 'Outlook')
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        '个人 Outlook 账号已不支持密码登录，仅企业/学校账号可用。',
+                        style: TextStyle(fontSize: 12, color: Colors.orange.shade800),
+                      ),
+                    ),
+                  if (_provider == '其他邮箱')
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        '请展开下方「高级：服务器设置」填写 IMAP / SMTP 地址。',
+                        style: TextStyle(fontSize: 12, color: theme.colorScheme.outline),
+                      ),
+                    ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _email,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(
+                        labelText: '邮箱地址', prefixIcon: Icon(Icons.alternate_email)),
+                    validator: (v) => (v == null || !v.contains('@')) ? '请输入有效的邮箱地址' : null,
+                    onChanged: _onEmailChanged,
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _password,
+                    obscureText: _obscure,
+                    decoration: InputDecoration(
+                      labelText: presets[_provider]!['auth']!,
+                      prefixIcon: const Icon(Icons.lock_outline),
+                      suffixIcon: IconButton(
+                        icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility),
+                        onPressed: () => setState(() => _obscure = !_obscure),
+                      ),
+                    ),
+                    validator: (v) => (v == null || v.trim().isEmpty) ? '请输入${presets[_provider]!['auth']}' : null,
+                  ),
+                  TextButton.icon(
+                    icon: Icon(_advanced ? Icons.expand_less : Icons.expand_more),
+                    label: Text(_advanced ? '收起服务器设置' : '高级：服务器设置'),
+                    onPressed: () => setState(() => _advanced = !_advanced),
+                  ),
+                  if (_advanced) ...[
+                    Row(children: [
+                      Expanded(child: TextFormField(controller: _imapHost,
+                          decoration: const InputDecoration(labelText: 'IMAP 主机'))),
+                      const SizedBox(width: 8),
+                      SizedBox(width: 80, child: TextFormField(controller: _imapPort,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: '端口'))),
+                    ]),
+                    const SizedBox(height: 12),
+                    Row(children: [
+                      Expanded(child: TextFormField(controller: _smtpHost,
+                          decoration: const InputDecoration(labelText: 'SMTP 主机'))),
+                      const SizedBox(width: 8),
+                      SizedBox(width: 80, child: TextFormField(controller: _smtpPort,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: '端口'))),
+                    ]),
+                  ],
+                  const SizedBox(height: 24),
+                  ElevatedButton(
+                    onPressed: _busy ? null : _submit,
+                    style: ElevatedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      primary: theme.colorScheme.primary,
+                      onPrimary: theme.colorScheme.onPrimary,
+                    ),
+                    child: _busy
+                        ? const SizedBox(height: 20, width: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : Text(widget.addMode ? '添加账号' : '登录', style: const TextStyle(fontSize: 16)),
+                  ),
+                  if (_busy) ...[
+                    const SizedBox(height: 12),
+                    ValueListenableBuilder<String>(
+                      valueListenable: widget.store.syncStatus,
+                      builder: (_, s, __) => Text(s, textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.primary)),
+                    ),
+                  ],
+                  TextButton.icon(
+                    onPressed: _showHelp,
+                    icon: const Icon(Icons.help_outline, size: 18),
+                    label: Text('如何获取${presets[_provider]!['auth']}？'),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '凭据仅保存在本机，不会上传到任何服务器。登录时将直接连接你的邮箱服务器验证。',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+// ---------------- 主界面 ----------------
+
+class MailHome extends StatefulWidget {
+  final MailStore store;
+  final SharedPreferences prefs;
+  final ValueNotifier<ThemeMode> themeNotifier;
+  final VoidCallback onAuthChanged;
+
+  const MailHome({
+    Key? key,
+    required this.store,
+    required this.prefs,
+    required this.themeNotifier,
+    required this.onAuthChanged,
+  }) : super(key: key);
+
+  @override
+  State<MailHome> createState() => _MailHomeState();
+}
+
+class _MailHomeState extends State<MailHome> {
+  int _tab = 0;
+
+  void _refresh() => setState(() {});
+
+  Future<void> _compose({Mail? replyTo, String? accountEmail}) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => ComposeScreen(store: widget.store, replyTo: replyTo, accountEmail: accountEmail)),
+    );
+    _refresh();
+  }
+
+  void _logout() {
+    widget.store.logout();
+    widget.onAuthChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    return Scaffold(
+      body: IndexedStack(
+        index: _tab,
+        children: [
+          HomeScreen(store: store, onChanged: _refresh, onCompose: _compose, onGoTab: (i) => setState(() => _tab = i)),
+          MailListScreen(store: store, folder: MailFolder.inbox, onChanged: _refresh, onCompose: _compose),
+          MailListScreen(store: store, folder: MailFolder.sent, onChanged: _refresh, onCompose: _compose),
+          SettingsScreen(
+            store: store,
+            prefs: widget.prefs,
+            themeNotifier: widget.themeNotifier,
+            onLogout: _logout,
+          ),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: '主页'),
+          NavigationDestination(icon: Icon(Icons.inbox_outlined), selectedIcon: Icon(Icons.inbox), label: '总收件箱'),
+          NavigationDestination(icon: Icon(Icons.send_outlined), selectedIcon: Icon(Icons.send), label: '已发送'),
+          NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: '设置'),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------- 主页（多账号管理） ----------------
+
+class HomeScreen extends StatelessWidget {
+  final MailStore store;
+  final VoidCallback onChanged;
+  final Future<void> Function({Mail? replyTo, String? accountEmail}) onCompose;
+  final ValueChanged<int> onGoTab;
+
+  const HomeScreen({
+    Key? key,
+    required this.store,
+    required this.onChanged,
+    required this.onCompose,
+    required this.onGoTab,
+  }) : super(key: key);
+
+  void _openFolder(BuildContext context, MailFolder folder, {String? accountEmail}) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => MailListScreen(
+        store: store,
+        folder: folder,
+        accountEmail: accountEmail,
+        onChanged: onChanged,
+        onCompose: ({replyTo}) => onCompose(replyTo: replyTo, accountEmail: accountEmail),
+      )),
+    );
+  }
+
+  Future<void> _addAccount(BuildContext context) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => LoginScreen(store: store, addMode: true, onDone: onChanged)),
+    );
+  }
+
+  Widget _folderTile(BuildContext context, {
+    required IconData icon, required Color color, required String label,
+    required int count, required VoidCallback onTap,
+  }) {
+    return ListTile(
+      leading: CircleAvatar(backgroundColor: color.withOpacity(0.12),
+          child: Icon(icon, color: color, size: 22)),
+      title: Text(label),
+      trailing: count > 0
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+              decoration: BoxDecoration(color: gBlue.withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
+              child: Text('$count', style: const TextStyle(color: gBlue, fontSize: 12, fontWeight: FontWeight.w600)),
+            )
+          : null,
+      onTap: onTap,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final totalUnread = store.unreadCount();
+    final totalInbox = store.inbox.length;
+    final totalSent = store.sent.length;
+    final starred = store.inbox.where((m) => m.flagged).length;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(appName),
+        actions: [
+          IconButton(icon: const Icon(Icons.edit_outlined), onPressed: () => onCompose(), tooltip: '写邮件'),
+        ],
+      ),
+      body: ListView(
+        children: [
+          // 搜索框
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: TextField(
+              decoration: InputDecoration(
+                hintText: '搜索邮件',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+                filled: true,
+                fillColor: isDark ? const Color(0xFF1E1E1E) : const Color(0xFFF1F3F4),
+              ),
+              onSubmitted: (q) {
+                final query = q.trim();
+                if (query.isEmpty) return;
+                Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                    SearchResultScreen(store: store, query: query, onChanged: onChanged)));
+              },
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: Text('常用文件夹', style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+          ),
+          _folderTile(context, icon: Icons.all_inbox, color: gBlue, label: '全部收件箱',
+              count: totalInbox, onTap: () => _openFolder(context, MailFolder.inbox)),
+          _folderTile(context, icon: Icons.mail_outline, color: const Color(0xFF1A73E8), label: '全部未读邮件',
+              count: totalUnread, onTap: () => _openFolder(context, MailFolder.unread)),
+          _folderTile(context, icon: Icons.send, color: gGreen, label: '全部已发邮件',
+              count: totalSent, onTap: () => onGoTab(2)),
+          _folderTile(context, icon: Icons.star, color: gYellow, label: '全部星标邮件',
+              count: starred, onTap: () => _openFolder(context, MailFolder.starred)),
+          _folderTile(context, icon: Icons.delete_outline, color: gRed, label: '回收站',
+              count: store.trash.length, onTap: () => _openFolder(context, MailFolder.trash)),
+
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: Text('我的邮箱', style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+          ),
+          ...store.accounts.map((a) => ListTile(
+                leading: providerAvatar(a.email, size: 32, fallback: a.color),
+                title: Text(a.email, overflow: TextOverflow.ellipsis),
+                trailing: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+                  decoration: BoxDecoration(color: gBlue.withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
+                  child: Text('${store.unreadCount(accountEmail: a.email)}',
+                      style: const TextStyle(color: gBlue, fontSize: 12, fontWeight: FontWeight.w600)),
+                ),
+                onTap: () => _openFolder(context, MailFolder.inbox, accountEmail: a.email),
+              )),
+          ListTile(
+            leading: CircleAvatar(
+              backgroundColor: isDark ? const Color(0xFF2A2A2A) : const Color(0xFFF1F3F4),
+              child: const Icon(Icons.add, color: Colors.grey),
+            ),
+            title: Text('添加邮箱账号', style: TextStyle(color: theme.colorScheme.primary)),
+            onTap: () => _addAccount(context),
+          ),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------- 搜索结果 ----------------
+
+class SearchResultScreen extends StatelessWidget {
+  final MailStore store;
+  final String query;
+  final VoidCallback onChanged;
+
+  const SearchResultScreen({
+    Key? key,
+    required this.store,
+    required this.query,
+    required this.onChanged,
+  }) : super(key: key);
+
+  List<Mail> get _results {
+    final q = query.toLowerCase();
+    return store.inbox.where((m) =>
+        m.subject.toLowerCase().contains(q) ||
+        m.from.toLowerCase().contains(q) ||
+        m.fromAddr.toLowerCase().contains(q) ||
+        m.body.toLowerCase().contains(q)).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final results = _results;
+    return Scaffold(
+      appBar: AppBar(title: Text('“$query” · ${results.length} 封')),
+      body: results.isEmpty
+          ? const Center(child: Text('没有找到匹配的邮件'))
+          : ListView.separated(
+              padding: const EdgeInsets.only(bottom: 16),
+              itemCount: results.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (context, i) {
+                final m = results[i];
+                return ListTile(
+                  leading: providerAvatar(m.fromAddr, size: 40),
+                  title: Text(m.subject,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: m.read ? FontWeight.normal : FontWeight.bold)),
+                  subtitle: Text('${m.from} · ${m.accountEmail}',
+                      maxLines: 1, overflow: TextOverflow.ellipsis),
+                  trailing: Text(m.time, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                  onTap: () async {
+                    store.markReadSync(m);
+                    await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                        DetailScreen(mail: m, store: store, onChanged: onChanged)));
+                    onChanged();
+                  },
+                );
+              },
+            ),
+    );
+  }
+}
+
+// ---------------- 邮件列表 ----------------
+
+/// 列表页标题：从首页某个邮箱进入时是「收件箱」（只含该账号的邮件），
+/// 从「全部收件箱」进入时才是「总收件箱」。
+String mailFolderTitle(MailFolder folder, {String? accountEmail}) {
+  switch (folder) {
+    case MailFolder.inbox:
+      return accountEmail == null ? '总收件箱' : '收件箱';
+    case MailFolder.unread: return '未读邮件';
+    case MailFolder.starred: return '星标邮件';
+    case MailFolder.sent: return '已发送';
+    case MailFolder.trash: return '回收站';
+  }
+}
+
+class MailListScreen extends StatefulWidget {
+  final MailStore store;
+  final MailFolder folder;
+  final String? accountEmail;
+  final VoidCallback onChanged;
+  final Future<void> Function({Mail? replyTo}) onCompose;
+
+  const MailListScreen({
+    Key? key,
+    required this.store,
+    required this.folder,
+    this.accountEmail,
+    required this.onChanged,
+    required this.onCompose,
+  }) : super(key: key);
+
+  @override
+  State<MailListScreen> createState() => _MailListScreenState();
+}
+
+class _MailListScreenState extends State<MailListScreen> {
+  bool _multiSelect = false;
+  final Set<String> _selected = {};
+
+  List<Mail> get _mails {
+    switch (widget.folder) {
+      case MailFolder.inbox:
+        return widget.store.sortedInbox(accountEmail: widget.accountEmail);
+      case MailFolder.unread:
+        return widget.store.inbox.where((m) => !m.read && (widget.accountEmail == null || m.accountEmail == widget.accountEmail)).toList();
+      case MailFolder.starred:
+        return widget.store.inbox.where((m) => m.flagged && (widget.accountEmail == null || m.accountEmail == widget.accountEmail)).toList();
+      case MailFolder.sent:
+        return widget.accountEmail == null
+            ? widget.store.sent
+            : widget.store.sent.where((m) => m.accountEmail == widget.accountEmail).toList();
+      case MailFolder.trash:
+        return widget.store.trash;
+    }
+  }
+
+  String get _title => mailFolderTitle(widget.folder, accountEmail: widget.accountEmail);
+
+  void _enterMulti() => setState(() { _multiSelect = true; _selected.clear(); });
+  void _exitMulti() => setState(() { _multiSelect = false; _selected.clear(); });
+
+  bool _syncing = false;
+  Future<void> _sync() async {
+    if (_syncing || !widget.store.hasRealAccount) return;
+    setState(() => _syncing = true);
+    int count = 0;
+    if (widget.accountEmail != null) {
+      final a = widget.store.accounts.where((x) => x.email == widget.accountEmail);
+      if (a.isNotEmpty) {
+        try { count = await widget.store.fetchAccountInbox(a.first); } catch (_) {}
+      }
+    } else {
+      count = await widget.store.fetchAll();
+    }
+    if (!mounted) return;
+    setState(() => _syncing = false);
+    widget.onChanged();
+    ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(count > 0 ? '已收到 $count 封新邮件' : '已是最新')));
+  }
+
+  void _toggle(Mail m) => setState(() {
+        if (_selected.contains(m.id)) {
+          _selected.remove(m.id);
+        } else {
+          _selected.add(m.id);
+        }
+      });
+
+  void _flagSelected() {
+    final targets = _mails.where((m) => _selected.contains(m.id)).toList();
+    for (final m in targets) {
+      if (m.flagged) continue;
+      widget.store.toggleFlagSync(m);
+    }
+    widget.onChanged();
+    final n = targets.length;
+    _exitMulti();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已标红 $n 封邮件')));
+  }
+
+  void _deleteSelected() {
+    final targets = _mails.where((m) => _selected.contains(m.id)).toList();
+    for (final m in targets) {
+      widget.store.deleteMailSync(m);
+    }
+    widget.onChanged();
+    final n = targets.length;
+    _exitMulti();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('已将 $n 封邮件移入回收站，15 天后自动清除'),
+        action: SnackBarAction(label: '撤销', onPressed: () {
+          for (final m in targets) {
+            widget.store.restoreMailSync(m);
+          }
+          widget.onChanged();
+        }),
+      ),
+    );
+  }
+
+  Widget _buildTile(BuildContext context, Mail mail) {
+    if (_multiSelect) {
+      final checked = _selected.contains(mail.id);
+      return ListTile(
+        selected: checked,
+        selectedTileColor: Theme.of(context).colorScheme.primary.withOpacity(0.08),
+        leading: Icon(checked ? Icons.check_box : Icons.check_box_outline_blank,
+            color: checked ? Theme.of(context).colorScheme.primary : Colors.grey),
+        title: Text(mail.from, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(mail.subject, maxLines: 1, overflow: TextOverflow.ellipsis),
+        trailing: Text(mail.time, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+        onTap: () => _toggle(mail),
+      );
+    }
+    if (widget.folder == MailFolder.trash) {
+      return _trashTile(context, mail);
+    }
+    return SwipeableMailTile(
+      key: ValueKey(mail.id),
+      mail: mail,
+      store: widget.store,
+      onChanged: widget.onChanged,
+      onReply: () => widget.onCompose(replyTo: mail),
+      onOpen: () async {
+        widget.store.markReadSync(mail);
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => DetailScreen(
+            mail: mail, store: widget.store, onChanged: widget.onChanged,
+          )),
+        );
+        widget.onChanged();
+      },
+      onTogglePin: () { widget.store.togglePin(mail); widget.onChanged(); },
+      onToggleFlag: () { widget.store.toggleFlagSync(mail); widget.onChanged(); },
+      onDelete: () {
+        widget.store.deleteMailSync(mail);
+        widget.onChanged();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('已移入回收站，15 天后自动清除'),
+            action: SnackBarAction(label: '撤销', onPressed: () {
+              widget.store.restoreMailSync(mail);
+              widget.onChanged();
+            }),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _trashTile(BuildContext context, Mail mail) {
+    final left = widget.store.daysLeft(mail);
+    return ListTile(
+      leading: const CircleAvatar(backgroundColor: Color(0xFFF1F3F4),
+          child: Icon(Icons.delete_outline, color: Colors.grey, size: 20)),
+      title: Text(mail.from, style: const TextStyle(fontSize: 14)),
+      subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(mail.subject, maxLines: 1, overflow: TextOverflow.ellipsis),
+        Text('剩余 $left 天后自动清除', style: const TextStyle(fontSize: 11, color: gRed)),
+      ]),
+      isThreeLine: true,
+      trailing: TextButton(onPressed: () {
+        widget.store.restoreMailSync(mail);
+        widget.onChanged();
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已恢复到收件箱')));
+      }, child: const Text('恢复')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mails = _mails;
+    final allSelected = mails.isNotEmpty && _selected.length == mails.length;
+    return Scaffold(
+      appBar: AppBar(
+        leading: _multiSelect
+            ? IconButton(icon: const Icon(Icons.close), onPressed: _exitMulti, tooltip: '退出多选')
+            : null,
+        title: Text(_multiSelect ? '已选 ${_selected.length} 项' : _title),
+        // 从首页点某个邮箱进入时，在标题下方标明当前邮箱，避免与总收件箱混淆。
+        bottom: (!_multiSelect && widget.accountEmail != null)
+            ? PreferredSize(
+                preferredSize: const Size.fromHeight(30),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                  child: Row(children: [
+                    providerAvatar(widget.accountEmail!, size: 18),
+                    const SizedBox(width: 8),
+                    Text(widget.accountEmail!,
+                        style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.outline)),
+                  ]),
+                ),
+              )
+            : null,
+        actions: _multiSelect
+            ? [
+                IconButton(
+                  icon: Icon(allSelected ? Icons.deselect : Icons.select_all),
+                  onPressed: () => setState(() {
+                    if (allSelected) {
+                      _selected.clear();
+                    } else {
+                      _selected.addAll(mails.map((m) => m.id));
+                    }
+                  }),
+                  tooltip: allSelected ? '取消全选' : '全选',
+                ),
+                IconButton(icon: const Icon(Icons.star_border), onPressed: _flagSelected, tooltip: '标红'),
+                IconButton(icon: const Icon(Icons.delete_outline), onPressed: _deleteSelected, tooltip: '删除'),
+              ]
+            : [
+                if (widget.store.hasRealAccount && widget.folder == MailFolder.inbox)
+                  IconButton(
+                    icon: _syncing
+                        ? const SizedBox(width: 20, height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.sync),
+                    onPressed: _syncing ? null : _sync,
+                    tooltip: '同步邮件',
+                  ),
+                IconButton(icon: const Icon(Icons.checklist), onPressed: _enterMulti, tooltip: '多选'),
+              ],
+      ),
+      body: Column(children: [
+        if (widget.folder == MailFolder.inbox && !_multiSelect)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Row(children: const [
+              Icon(Icons.swipe, size: 14, color: Colors.grey),
+              SizedBox(width: 4),
+              Text('左滑：置顶 / 红标 / 删除    右滑：回信',
+                  style: TextStyle(fontSize: 11, color: Colors.grey)),
+            ]),
+          ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _sync,
+            child: mails.isEmpty
+                ? ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    children: [
+                      SizedBox(height: 120),
+                      Center(child: Icon(Icons.mail_outline, size: 60, color: Colors.grey.withOpacity(0.5))),
+                      const SizedBox(height: 20),
+                      const Center(child: Text('收件箱还没有邮件',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500))),
+                      const SizedBox(height: 8),
+                      const Center(child: Text(
+                        '下拉即可从服务器收取邮件\n也可以点右上角的同步按钮',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, color: Colors.grey, height: 1.5),
+                      )),
+                    ],
+                  )
+                : ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.only(bottom: 16),
+                    itemCount: mails.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (context, index) => _buildTile(context, mails[index]),
+                  ),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+// 滑动邮件项：操作按钮只在滑动时显示，静态时完全隐藏，避免叠层透出
+class SwipeableMailTile extends StatefulWidget {
+  final Mail mail;
+  final MailStore store;
+  final VoidCallback onChanged;
+  final VoidCallback onReply;
+  final VoidCallback onOpen;
+  final VoidCallback onTogglePin;
+  final VoidCallback onToggleFlag;
+  final VoidCallback onDelete;
+
+  const SwipeableMailTile({
+    Key? key,
+    required this.mail,
+    required this.store,
+    required this.onChanged,
+    required this.onReply,
+    required this.onOpen,
+    required this.onTogglePin,
+    required this.onToggleFlag,
+    required this.onDelete,
+  }) : super(key: key);
+
+  @override
+  State<SwipeableMailTile> createState() => _SwipeableMailTileState();
+}
+
+class _SwipeableMailTileState extends State<SwipeableMailTile> {
+  static const double actionWidth = 74;
+  static const double replyWidth = 88;
+  static const double totalActionWidth = actionWidth * 3;
+
+  @override
+  Widget build(BuildContext context) {
+    return SlidableMailBody(
+      leftWidth: replyWidth,
+      rightWidth: totalActionWidth,
+      onSlideReply: widget.onReply,
+      onTogglePin: widget.onTogglePin,
+      onToggleFlag: widget.onToggleFlag,
+      onDelete: widget.onDelete,
+      mail: widget.mail,
+      child: _buildMailContent(context),
+    );
+  }
+
+  Widget _buildMailContent(BuildContext context) {
+    final mail = widget.mail;
+    return Container(
+      color: Theme.of(context).scaffoldBackgroundColor,
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: mail.risk.color.withOpacity(0.15),
+          child: Text(mail.from.substring(0, 1), style: TextStyle(color: mail.risk.color)),
+        ),
+        title: Row(children: [
+          if (mail.pinned) const Icon(Icons.push_pin, size: 13, color: gBlue),
+          if (mail.pinned) const SizedBox(width: 3),
+          Expanded(child: Text(mail.from,
+              style: TextStyle(fontWeight: mail.read ? FontWeight.normal : FontWeight.bold),
+              overflow: TextOverflow.ellipsis)),
+          Text(mail.time, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+        ]),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 4),
+            Text(mail.subject, maxLines: 1, overflow: TextOverflow.ellipsis),
+            Text(mail.body, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, color: Colors.grey)),
+            const SizedBox(height: 4),
+            Row(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: mail.risk.color.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text('${mail.risk.level} ${mail.risk.score}',
+                    style: TextStyle(fontSize: 11, color: mail.risk.color)),
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Text(mail.accountEmail,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  overflow: TextOverflow.ellipsis)),
+              if (mail.flagged) const Icon(Icons.star, color: gYellow, size: 18),
+            ]),
+          ],
+        ),
+        isThreeLine: true,
+        onTap: widget.onOpen,
+      ),
+    );
+  }
+}
+
+// 滑动手势 + 操作按钮（按钮层叠在内容下方，仅当 |offset|>0 时显示，静态时完全透明）
+class SlidableMailBody extends StatefulWidget {
+  final double leftWidth;
+  final double rightWidth;
+  final VoidCallback onSlideReply;
+  final VoidCallback onTogglePin;
+  final VoidCallback onToggleFlag;
+  final VoidCallback onDelete;
+  final Mail mail;
+  final Widget child;
+
+  const SlidableMailBody({
+    Key? key,
+    required this.leftWidth,
+    required this.rightWidth,
+    required this.onSlideReply,
+    required this.onTogglePin,
+    required this.onToggleFlag,
+    required this.onDelete,
+    required this.mail,
+    required this.child,
+  }) : super(key: key);
+
+  @override
+  State<SlidableMailBody> createState() => _SlidableMailBodyState();
+}
+
+class _SlidableMailBodyState extends State<SlidableMailBody>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  double _offset = 0;
+  double _animStart = 0;
+  double _animEnd = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
+    // 只注册一次监听，避免每次滑动累积 listener 导致越用越卡
+    _controller.addListener(() {
+      if (!mounted) return;
+      final t = Curves.easeOutCubic.transform(_controller.value);
+      setState(() => _offset = _animStart + (_animEnd - _animStart) * t);
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _animateTo(double target) {
+    _animStart = _offset;
+    _animEnd = target;
+    _controller.forward(from: 0);
+  }
+
+  Widget _action(IconData icon, String label, Color color, double width, VoidCallback onTap) {
+    return SizedBox(
+      width: width,
+      child: Material(
+        color: color,
+        child: InkWell(
+          onTap: onTap,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: Colors.white, size: 22),
+              const SizedBox(height: 4),
+              Text(label, style: const TextStyle(color: Colors.white, fontSize: 10), textAlign: TextAlign.center),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sliding = _offset.abs() > 0.5;
+    return ClipRect(
+      child: Stack(
+        children: [
+          // 操作按钮层：仅滑动时可见，静态完全隐藏，彻底消除叠层透出
+          Positioned.fill(
+            child: IgnorePointer(
+              ignoring: !sliding,
+              child: AnimatedOpacity(
+                opacity: sliding ? 1.0 : 0.0,
+                duration: const Duration(milliseconds: 100),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _action(Icons.reply, '回信', gGreen, widget.leftWidth, () {
+                      _animateTo(0);
+                      widget.onSlideReply();
+                    }),
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      _action(Icons.push_pin, widget.mail.pinned ? '取消置顶' : '置顶', gBlue, 74, () {
+                        widget.onTogglePin(); _animateTo(0);
+                      }),
+                      _action(Icons.star, widget.mail.flagged ? '取消红标' : '红标', gYellow, 74, () {
+                        widget.onToggleFlag(); _animateTo(0);
+                      }),
+                      _action(Icons.delete, '删除', gRed, 74, () {
+                        widget.onDelete();
+                      }),
+                    ]),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          GestureDetector(
+            onHorizontalDragUpdate: (details) {
+              setState(() {
+                _offset += details.delta.dx;
+                if (_offset > widget.leftWidth) _offset = widget.leftWidth;
+                if (_offset < -widget.rightWidth) _offset = -widget.rightWidth;
+              });
+            },
+            onHorizontalDragEnd: (details) {
+              if (_offset < -widget.rightWidth / 2) {
+                _animateTo(-widget.rightWidth);
+              } else {
+                _animateTo(0);
+              }
+            },
+            child: Transform.translate(offset: Offset(_offset, 0), child: widget.child),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 构建邮件正文：有 HTML 原文则渲染富文本（含图片/链接/排版），否则纯文本。
+/// 渲染实现见 mail_html_view.dart（独立组件，便于用真实邮件做自动化测试）。
+Widget _buildMailBody(Mail mail, BuildContext context) =>
+    MailHtmlBody(htmlBody: mail.htmlBody, plainBody: mail.body);
+
+class DetailScreen extends StatelessWidget {
+  final Mail mail;
+  final MailStore store;
+  final VoidCallback onChanged;
+
+  const DetailScreen({Key? key, required this.mail, required this.store, required this.onChanged})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    void done() { onChanged(); Navigator.pop(context); }
+    void doDelete() {
+      final messenger = ScaffoldMessenger.of(context);
+      store.deleteMailSync(mail);
+      onChanged();
+      Navigator.pop(context);
+      messenger.showSnackBar(
+        SnackBar(
+          content: const Text('已移入回收站，15 天后自动清除'),
+          action: SnackBarAction(label: '撤销', onPressed: () {
+            store.restoreMailSync(mail);
+            onChanged();
+          }),
+        ),
+      );
+    }
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('邮件详情'),
+        actions: [
+          IconButton(icon: Icon(mail.pinned ? Icons.push_pin : Icons.push_pin_outlined),
+              color: mail.pinned ? gBlue : null, tooltip: mail.pinned ? '取消置顶' : '置顶',
+              onPressed: () { store.togglePin(mail); done(); }),
+          IconButton(icon: Icon(mail.flagged ? Icons.star : Icons.star_border),
+              color: mail.flagged ? gYellow : null, tooltip: mail.flagged ? '取消标红' : '标红',
+              onPressed: () { store.toggleFlagSync(mail); done(); }),
+          IconButton(icon: const Icon(Icons.shortcut),
+              tooltip: '转发', onPressed: () {
+                Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                    ComposeScreen(store: store, forward: mail)));
+              }),
+          IconButton(icon: const Icon(Icons.delete_outline),
+              color: gRed, tooltip: '删除', onPressed: doDelete),
+        ],
+      ),
+      // 布局：头部信息固定 → 正文占满剩余空间自行滚动 → 附件 → 底部按钮。
+      // 正文高度由父级给定而不是靠测量，内容再多也不会被截断。
+      body: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(mail.subject,
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w500)),
+            const SizedBox(height: 10),
+            Text('发件人：${mail.from} <${mail.fromAddr}>'),
+            Text('账号：${mail.accountEmail}'),
+            Text('时间：${mail.time}'),
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: mail.risk.color.withOpacity(0.10),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: mail.risk.color.withOpacity(0.4)),
+              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Icon(Icons.shield_outlined, color: mail.risk.color),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('AI 来源分析：${mail.risk.level}（${mail.risk.score} 分）',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: mail.risk.color)),
+                  ),
+                ]),
+                const SizedBox(height: 6),
+                Text('判断依据：${mail.risk.reason}', style: const TextStyle(fontSize: 13)),
+                const SizedBox(height: 4),
+                const Text('提示：AI 仅做来源风险提示，请自行核实后再操作。',
+                    style: TextStyle(fontSize: 12, color: Colors.grey)),
+              ]),
+            ),
+          ]),
+        ),
+        Expanded(child: _buildMailBody(mail, context)),
+        if (mail.attachments.isNotEmpty)
+          Container(
+            decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: Theme.of(context).dividerColor)),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            height: 64,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                const Center(
+                  child: Padding(
+                    padding: EdgeInsets.only(right: 12),
+                    child: Text('附件', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  ),
+                ),
+                ...mail.attachments.map((name) => Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ActionChip(
+                    avatar: Icon(Icons.insert_drive_file_outlined, size: 18,
+                        color: Theme.of(context).colorScheme.primary),
+                    label: Text(name, overflow: TextOverflow.ellipsis),
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      messenger.showSnackBar(SnackBar(content: Text('正在下载 $name …')));
+                      try {
+                        final path = await store.downloadAttachment(mail, name);
+                        if (path == null) {
+                          messenger.showSnackBar(const SnackBar(content: Text('下载失败：附件信息缺失，请先同步邮箱')));
+                          return;
+                        }
+                        await FileOpener.open(path);
+                        messenger.showSnackBar(SnackBar(content: Text('已保存：$path')));
+                      } catch (e) {
+                        messenger.showSnackBar(SnackBar(content: Text('下载失败：$e')));
+                      }
+                    },
+                  ),
+                )),
+              ],
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (mail.risk.score >= 60) ...[
+              OutlinedButton.icon(
+                icon: const Icon(Icons.star_border), label: const Text('标红这封邮件'),
+                onPressed: () { store.toggleFlagIfNeeded(mail); done(); },
+              ),
+              const SizedBox(height: 8),
+            ],
+            OutlinedButton.icon(
+              icon: const Icon(Icons.delete_outline), label: const Text('删除（移入回收站）'),
+              style: OutlinedButton.styleFrom(primary: gRed),
+              onPressed: doDelete,
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class ComposeScreen extends StatefulWidget {
+  final MailStore store;
+  final Mail? replyTo;
+  final Mail? forward;
+  final String? accountEmail;
+
+  const ComposeScreen({Key? key, required this.store, this.replyTo, this.forward, this.accountEmail}) : super(key: key);
+
+  @override
+  State<ComposeScreen> createState() => _ComposeScreenState();
+}
+
+class _ComposeScreenState extends State<ComposeScreen> {
+  late final TextEditingController _to;
+  late final TextEditingController _subject;
+  late final TextEditingController _body;
+  String? _fromEmail;
+  final List<String> _attachments = [];
+  final List<String> _attachmentPaths = [];
+  bool _sending = false;
+
+  Future<void> _pickAttachments() async {
+    final result = await FilePicker.platform.pickFiles(allowMultiple: true);
+    if (result == null) return;
+    setState(() {
+      for (final f in result.files) {
+        if (!_attachments.contains(f.name)) {
+          _attachments.add(f.name);
+          if (f.path != null) _attachmentPaths.add(f.path!);
+        }
+      }
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final reply = widget.replyTo;
+    final fwd = widget.forward;
+    _fromEmail = widget.accountEmail ??
+        reply?.accountEmail ??
+        (widget.store.accounts.isNotEmpty ? widget.store.accounts.first.email : null);
+    if (fwd != null) {
+      _to = TextEditingController();
+      _subject = TextEditingController(
+          text: fwd.subject.startsWith('Fwd:') ? fwd.subject : 'Fwd: ${fwd.subject}');
+      _body = TextEditingController(
+          text: '\n\n---------- 转发邮件 ----------\n发件人：${fwd.from} <${fwd.fromAddr}>\n时间：${fwd.time}\n主题：${fwd.subject}\n\n${fwd.body}');
+    } else {
+      _to = TextEditingController(text: reply != null ? reply.fromAddr : '');
+      _subject = TextEditingController(
+          text: reply != null ? (reply.subject.startsWith('Re:') ? reply.subject : 'Re: ${reply.subject}') : '');
+      _body = TextEditingController(
+          text: reply != null ? '\n\n---------- 原邮件 ----------\n发件人：${reply.from} <${reply.fromAddr}>\n${reply.body}' : '');
+    }
+  }
+
+  Widget _buildFromPicker(BuildContext context) {
+    final accounts = widget.store.accounts;
+    if (accounts.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    // 确保当前发件邮箱在账号列表中
+    String? value = _fromEmail;
+    if (value == null || !accounts.any((a) => a.email == value)) {
+      value = accounts.first.email;
+      _fromEmail = value;
+    }
+    return InkWell(
+      onTap: () async {
+        final picked = await showModalBottomSheet<String>(
+          context: context,
+          builder: (ctx) => SafeArea(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text('选择发件邮箱', style: theme.textTheme.titleMedium),
+              ),
+              ...accounts.map((a) => ListTile(
+                    leading: providerAvatar(a.email, size: 28, fallback: a.color),
+                    title: Text(a.email),
+                    trailing: a.email == _fromEmail
+                        ? Icon(Icons.check, color: theme.colorScheme.primary)
+                        : null,
+                    onTap: () => Navigator.pop(ctx, a.email),
+                  )),
+              const SizedBox(height: 8),
+            ]),
+          ),
+        );
+        if (picked != null) setState(() => _fromEmail = picked);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceVariant.withOpacity(0.5),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(children: [
+          providerAvatar(value, size: 20),
+          const SizedBox(width: 10),
+          Text('发件人：', style: TextStyle(fontSize: 14, color: theme.colorScheme.outline)),
+          Expanded(
+            child: Text(value,
+                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                overflow: TextOverflow.ellipsis),
+          ),
+          const Icon(Icons.expand_more, size: 20),
+        ]),
+      ),
+    );
+  }
+
+  /// 发送：一律通过所选账号的 SMTP 服务器真实投递。
+  Future<void> _send() async {
+    if (_to.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请填写收件人')));
+      return;
+    }
+    if (widget.store.accounts.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('请先登录一个邮箱账号再发信')));
+      return;
+    }
+    final from = _fromEmail ?? widget.store.accounts.first.email;
+
+    setState(() => _sending = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final error = await widget.store.sendMailAsync(
+      to: _to.text.trim(),
+      subject: _subject.text.trim(),
+      body: _body.text.trim(),
+      accountEmail: from,
+      attachmentPaths: List<String>.from(_attachmentPaths),
+      attachmentNames: List<String>.from(_attachments),
+    );
+    if (!mounted) return;
+    setState(() => _sending = false);
+    if (error != null) {
+      messenger.showSnackBar(SnackBar(
+        content: Text('发送失败：$error'),
+        backgroundColor: gRed,
+        duration: const Duration(seconds: 6),
+      ));
+      return;
+    }
+    Navigator.pop(context);
+    messenger.showSnackBar(SnackBar(content: Text('已通过 $from 发送')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.replyTo != null
+            ? '回复邮件'
+            : (widget.forward != null ? '转发邮件' : '写邮件')),
+        actions: [
+          _sending
+              ? const Padding(padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: Center(child: SizedBox(width: 20, height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2))))
+              : IconButton(icon: const Icon(Icons.send), onPressed: _send, tooltip: '发送'),
+        ],
+      ),
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+          child: Column(children: [
+            _buildFromPicker(context),
+            const SizedBox(height: 18),
+            TextField(controller: _to,
+                decoration: const InputDecoration(labelText: '收件人', prefixIcon: Icon(Icons.person_outline))),
+            const SizedBox(height: 16),
+            TextField(controller: _subject,
+                decoration: const InputDecoration(labelText: '主题', prefixIcon: Icon(Icons.subject))),
+            const SizedBox(height: 16),
+            Expanded(child: TextField(controller: _body, maxLines: null, expands: true,
+                textAlignVertical: TextAlignVertical.top,
+                decoration: InputDecoration(
+                  hintText: '正文……',
+                  alignLabelWithHint: true,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ))),
+            if (_attachments.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 40,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: _attachments.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) => Chip(
+                    avatar: Icon(Icons.attach_file, size: 16, color: theme.colorScheme.primary),
+                    label: Text(_attachments[i], overflow: TextOverflow.ellipsis),
+                    onDeleted: () => setState(() => _attachments.removeAt(i)),
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Row(children: [
+              TextButton.icon(
+                onPressed: _pickAttachments,
+                icon: const Icon(Icons.attach_file),
+                label: const Text('添加附件'),
+              ),
+              if (_attachments.isNotEmpty)
+                Text('${_attachments.length} 个附件',
+                    style: TextStyle(fontSize: 12, color: theme.colorScheme.outline)),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------- 设置界面 ----------------
+
+/// 版本比较：把 "2.0.3" 这类版本号拆成数字逐段比较，忽略前导 v。
+int _compareVersion(String a, String b) {
+  List<int> parse(String s) => s.replaceFirst(RegExp(r'^v'), '').split('.')
+      .map((p) => int.tryParse(p) ?? 0).toList();
+  final x = parse(a), y = parse(b);
+  final n = x.length > y.length ? x.length : y.length;
+  for (var i = 0; i < n; i++) {
+    final xv = i < x.length ? x[i] : 0;
+    final yv = i < y.length ? y[i] : 0;
+    if (xv != yv) return xv > yv ? 1 : -1;
+  }
+  return 0;
+}
+
+/// 从 GitHub Releases API 获取最新版本号与下载页地址。
+/// 无网络、仓库未创建或尚未发布 release 时返回 null，由调用方给出友好提示。
+Future<Map<String, String>?> _fetchLatestRelease() async {
+  final client = HttpClient();
+  client.connectionTimeout = const Duration(seconds: 12);
+  try {
+    final uri = Uri.parse(_releasesApi);
+    final req = await client.getUrl(uri).timeout(const Duration(seconds: 12));
+    req.headers
+      ..set('Accept', 'application/vnd.github+json')
+      ..set('User-Agent', 'Amail-App');
+    final resp = await req.close().timeout(const Duration(seconds: 12));
+    final body = await utf8.decodeStream(resp).timeout(const Duration(seconds: 12));
+    if (resp.statusCode != 200) return null;
+    final data = jsonDecode(body) as Map<String, dynamic>;
+    final tag = (data['tag_name'] ?? '').toString();
+    final url = (data['html_url'] ?? githubUrl).toString();
+    if (tag.isEmpty) return null;
+    return {'version': tag, 'url': url};
+  } catch (_) {
+    return null;
+  } finally {
+    client.close();
+  }
+}
+
+/// 点击「检查更新」：查询最新版本并弹窗反馈。
+Future<void> checkForUpdate(BuildContext context) async {
+  final messenger = ScaffoldMessenger.of(context);
+  messenger.showSnackBar(const SnackBar(
+    content: Text('正在检查更新…'), duration: Duration(seconds: 1)));
+
+  final latest = await _fetchLatestRelease();
+
+  if (latest == null) {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('检查更新'),
+        content: const Text('暂时无法获取版本信息，请检查网络后重试。\n\n如果仓库还没有发布版本，请稍后再试。'),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('确定'))],
+      ),
+    );
+    return;
+  }
+
+  final remote = latest['version']!;
+  final url = latest['url']!;
+  final hasNew = _compareVersion(remote, appVersion) > 0;
+
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(hasNew ? '发现新版本' : '已是最新版本'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('当前版本：v$appVersion'),
+          const SizedBox(height: 4),
+          Text('最新版本：$remote'),
+          if (hasNew) ...[
+            const SizedBox(height: 12),
+            const Text('可前往 GitHub 下载安装最新版。'),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+        if (hasNew)
+          TextButton(
+            onPressed: () async {
+              final uri = Uri.parse(url);
+              try { await launchUrl(uri, mode: LaunchMode.externalApplication); } catch (_) {}
+              Navigator.pop(ctx);
+            },
+            child: const Text('前往下载'),
+          ),
+      ],
+    ),
+  );
+}
+
+class SettingsScreen extends StatelessWidget {
+  final MailStore store;
+  final SharedPreferences prefs;
+  final ValueNotifier<ThemeMode> themeNotifier;
+  final VoidCallback onLogout;
+
+  const SettingsScreen({
+    Key? key,
+    required this.store,
+    required this.prefs,
+    required this.themeNotifier,
+    required this.onLogout,
+  }) : super(key: key);
+
+  void _setTheme(ThemeMode mode) {
+    themeNotifier.value = mode;
+    _saveThemeMode(prefs, mode);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(title: const Text('设置')),
+      body: ListView(
+        padding: const EdgeInsets.only(bottom: 24),
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text('账号', style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+          ),
+          ...store.accounts.map(
+            (a) => ListTile(
+              leading: providerAvatar(a.email, size: 40, fallback: a.color),
+              title: Text(a.email),
+              subtitle: Text('${a.provider} · ${a.authType}'),
+              trailing: IconButton(icon: const Icon(Icons.remove_circle_outline, color: gRed, size: 20),
+                  tooltip: '移除账号', onPressed: () {
+                    store.removeAccount(a.email);
+                    (context as Element).markNeedsBuild();
+                  }),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.add),
+              label: const Text('添加邮箱账号'),
+              onPressed: () async {
+                await Navigator.push(context, MaterialPageRoute(builder: (_) =>
+                    LoginScreen(store: store, addMode: true, onDone: () {})));
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: OutlinedButton.icon(
+              icon: const Icon(Icons.logout),
+              label: const Text('退出登录'),
+              onPressed: onLogout,
+            ),
+          ),
+          const Divider(height: 32),
+
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('外观', style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+          ),
+          ValueListenableBuilder<ThemeMode>(
+            valueListenable: themeNotifier,
+            builder: (context, mode, _) => Column(
+              children: [
+                RadioListTile<ThemeMode>(
+                  title: const Text('跟随系统'),
+                  secondary: const Icon(Icons.brightness_auto),
+                  value: ThemeMode.system,
+                  groupValue: mode,
+                  onChanged: (m) { if (m != null) _setTheme(m); },
+                ),
+                RadioListTile<ThemeMode>(
+                  title: const Text('浅色模式'),
+                  secondary: const Icon(Icons.light_mode),
+                  value: ThemeMode.light,
+                  groupValue: mode,
+                  onChanged: (m) { if (m != null) _setTheme(m); },
+                ),
+                RadioListTile<ThemeMode>(
+                  title: const Text('暗夜模式'),
+                  secondary: const Icon(Icons.dark_mode),
+                  value: ThemeMode.dark,
+                  groupValue: mode,
+                  onChanged: (m) { if (m != null) _setTheme(m); },
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 32),
+
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text('其他', style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+          ),
+          ListTile(
+            leading: CircleAvatar(
+              backgroundColor: theme.colorScheme.primary,
+              child: const Icon(Icons.system_update, color: Colors.white, size: 20),
+            ),
+            title: const Text('检查更新'),
+            subtitle: Text('当前版本 v$appVersion'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => checkForUpdate(context),
+          ),
+          ListTile(
+            leading: CircleAvatar(
+              backgroundColor: theme.colorScheme.primary,
+              child: const Icon(Icons.info_outline, color: Colors.white, size: 20),
+            ),
+            title: const Text('关于软件'),
+            subtitle: const Text('版本、GitHub 链接'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const AboutScreen()),
+            ),
+          ),
+          if (store.hasRealAccount) ...[
+            const Divider(height: 32),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.sync),
+                label: const Text('立即同步所有邮箱'),
+                onPressed: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  messenger.showSnackBar(const SnackBar(content: Text('正在同步…')));
+                  final n = await store.fetchAll();
+                  final err = store.lastSyncError;
+                  messenger.showSnackBar(SnackBar(
+                    content: Text(err.isEmpty ? '同步完成，收到 $n 封新邮件' : '部分邮箱同步失败：$err'),
+                    backgroundColor: err.isEmpty ? null : gRed,
+                    duration: Duration(seconds: err.isEmpty ? 3 : 6),
+                  ));
+                },
+              ),
+            ),
+          ],
+          const Divider(height: 32),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              'Amail 直接连接你的邮箱服务器：通过 IMAP 收取、SMTP 发送邮件。授权码与账号仅保存在本机，不会上传到任何服务器。',
+              style: const TextStyle(fontSize: 13, color: Colors.grey, height: 1.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class AboutScreen extends StatelessWidget {
+  const AboutScreen({Key? key}) : super(key: key);
+
+  Future<void> _openGithub() async {
+    final uri = Uri.parse(githubUrl);
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      appBar: AppBar(title: const Text('关于软件')),
+      body: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          const SizedBox(height: 24),
+          const AmailLogo(width: 170),
+          const SizedBox(height: 16),
+          Text('版本 $appVersion · 真实邮箱内核', textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline)),
+          const SizedBox(height: 8),
+          const Text('一个 App，收下所有邮箱。支持收件、发件、标红、滑动操作与 AI 来源分析。',
+              textAlign: TextAlign.center, style: TextStyle(fontSize: 14, height: 1.6)),
+          const SizedBox(height: 32),
+          Card(
+            child: ListTile(
+              leading: ImageIcon(
+                const AssetImage('assets/icons/github.png'),
+                size: 28,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              title: const Text('GitHub 仓库'),
+              subtitle: const Text(githubUrl),
+              trailing: const Icon(Icons.open_in_new),
+              onTap: _openGithub,
+            ),
+          ),
+          const SizedBox(height: 32),
+          const Text(
+            '直接连接你的邮箱服务器收发邮件，凭据仅保存在本机。AI 来源分析在手机本地完成，不联网。',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: Colors.grey, height: 1.5),
+          ),
+        ],
+      ),
+    );
+  }
+}
