@@ -1,4 +1,4 @@
-# Amail
+# Amail——All mail
 
 > 一个 App，收下所有邮箱。
 
