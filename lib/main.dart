@@ -49,7 +49,7 @@ void main() async {
 }
 
 const String appName = 'Amail';
-const String appVersion = '1.0.2';
+const String appVersion = '1.0.3';
 const String githubUrl = 'https://github.com/MRJOAK2007/Amail';
 const String _kThemeMode = 'theme_mode';
 const String _kSeedColor = 'theme_seed_color';
@@ -333,12 +333,26 @@ String providerForEmail(String email) {
   if (d == 'qq.com' || d.endsWith('.qq.com') || d == 'foxmail.com') return 'QQ 邮箱';
   if (d == '163.com' || d == '126.com' || d == 'yeah.net') return '网易邮箱';
   if (d == 'gmail.com' || d == 'googlemail.com') return 'Gmail';
+  if (d == 'yahoo.com' || d == 'ymail.com' || d == 'rocketmail.com' ||
+      d.endsWith('.yahoo.com')) return 'Yahoo Mail';
+  if (d == 'icloud.com' || d == 'me.com' || d == 'mac.com') return 'iCloud';
+  if (d == 'aol.com' || d.endsWith('.aol.com')) return 'AOL Mail';
+  if (d == 'gmx.com' || d == 'gmx.net' || d == 'gmx.at' || d == 'gmx.ch' || d == 'gmx.fr' ||
+      d == 'gmx.es' || d.endsWith('.gmx.com')) return 'GMX';
+  if (d == 'mail.com' || d == 'email.com' || d == 'usa.com' || d == 'consultant.com' ||
+      d.endsWith('.mail.com')) return 'mail.com';
+  if (d == 'zoho.com' || d.endsWith('.zoho.com') || d == 'zoho.eu' || d.endsWith('.zoho.eu') ||
+      d == 'zoho.in' || d.endsWith('.zoho.in') || d == 'zoho.com.cn' || d.endsWith('.zoho.com.cn')) return 'Zoho Mail';
+  if (d == 'fastmail.com' || d.endsWith('.fastmail.com') || d == 'fastmail.fm') return 'Fastmail';
   if (d == 'outlook.com' || d == 'hotmail.com' || d == 'live.com' || d == 'msn.com' ||
       d.endsWith('.outlook.com') || d.endsWith('.hotmail.com') || d.endsWith('.live.com')) return 'Outlook';
   if (d == 'aliyun.com') return '阿里云邮箱';
   if (d == '139.com') return '139 邮箱';
   return '其他邮箱';
 }
+
+/// 所有服务商预设（中文显示名 → 服务器配置）。供测试校验每个服务商的预设与译文。
+Map<String, Map<String, String>> get providerPresets => _LoginScreenState.presets;
 
 
 /// 把服务器/网络的原始异常翻译成用户能看懂并知道怎么处理的中文提示。
@@ -1126,7 +1140,9 @@ class _LoginScreenState extends State<LoginScreen> {
   final _imapPort = TextEditingController(text: '993');
   final _smtpHost = TextEditingController();
   final _smtpPort = TextEditingController(text: '465');
-  String _provider = tr('QQ 邮箱');
+  /// 始终保存 presets 的中文键（与服务商识别、已存账号一致）；
+  /// 显示时再用 tr() 翻译。不能存译文，否则英文环境下 presets 里查不到会导致空断言崩溃。
+  String _provider = 'QQ 邮箱';
   bool _obscure = true;
   bool _advanced = false;
   bool _busy = false;
@@ -1155,6 +1171,41 @@ class _LoginScreenState extends State<LoginScreen> {
       'auth': '密码',
       'help': '微软个人账号（@outlook / @hotmail / @live）自 2024 年 9 月 16 日起不再支持用密码登录 IMAP/SMTP，只接受 OAuth 授权，本版本暂不支持。\n\n企业或学校账号在管理员允许 IMAP 基本身份验证时可用账号密码登录。',
     },
+    'Yahoo Mail': {
+      'imap': 'imap.mail.yahoo.com', 'iport': '993', 'smtp': 'smtp.mail.yahoo.com', 'sport': '465',
+      'auth': '应用专用密码',
+      'help': '1. 电脑浏览器打开 login.yahoo.com/account/security 并登录\n2. 开启「两步验证」\n3. 进入「应用密码 / App passwords」生成一个\n4. 填到上方密码框（不是 Yahoo 登录密码）',
+    },
+    'iCloud': {
+      'imap': 'imap.mail.me.com', 'iport': '993', 'smtp': 'smtp.mail.me.com', 'sport': '587',
+      'auth': '应用专用密码',
+      'help': '1. 电脑浏览器打开 appleid.apple.com 并登录 Apple 账户\n2. 进入「登录与安全」→「App 专用密码」，生成一个\n3. 填到上方密码框（不是 Apple ID 密码）',
+    },
+    'AOL Mail': {
+      'imap': 'imap.aol.com', 'iport': '993', 'smtp': 'smtp.aol.com', 'sport': '465',
+      'auth': '应用专用密码',
+      'help': '1. 电脑浏览器打开 login.aol.com 的「账户安全」页面并登录\n2. 开启「两步验证」\n3. 生成「应用密码」后填到上方密码框（不是 AOL 登录密码）',
+    },
+    'GMX': {
+      'imap': 'imap.gmx.com', 'iport': '993', 'smtp': 'smtp.gmx.com', 'sport': '587',
+      'auth': '密码',
+      'help': '登录网页版 GMX，在「设置」→「POP3 & IMAP」中开启 IMAP，然后填写邮箱登录密码。',
+    },
+    'mail.com': {
+      'imap': 'imap.mail.com', 'iport': '993', 'smtp': 'smtp.mail.com', 'sport': '587',
+      'auth': '密码',
+      'help': '登录网页版 mail.com，在「设置」→「POP3 & IMAP」中开启 IMAP，然后填写邮箱登录密码。',
+    },
+    'Zoho Mail': {
+      'imap': 'imap.zoho.com', 'iport': '993', 'smtp': 'smtp.zoho.com', 'sport': '465',
+      'auth': '应用专用密码',
+      'help': '1. 电脑浏览器打开 accounts.zoho.com 并登录\n2. 进入「安全」→「应用专用密码」，生成一个并填到上方密码框\n3. 注意：Zoho Mail 个人免费版不提供 IMAP/SMTP，需为付费账户（ Forever Free 计划仅支持网页版）',
+    },
+    'Fastmail': {
+      'imap': 'imap.fastmail.com', 'iport': '993', 'smtp': 'smtp.fastmail.com', 'sport': '465',
+      'auth': '应用专用密码',
+      'help': '1. 登录 Fastmail 网页版，进入「设置」→「隐私与安全」\n2. 在「应用密码」中为「邮件客户端」生成一个\n3. 填到上方密码框（不是 Fastmail 登录密码）',
+    },
     '阿里云邮箱': {
       'imap': 'imap.aliyun.com', 'iport': '993', 'smtp': 'smtp.aliyun.com', 'sport': '465',
       'auth': '密码',
@@ -1174,19 +1225,28 @@ class _LoginScreenState extends State<LoginScreen> {
 
   /// 填入服务商的服务器配置。网易系按域名区分 163 / 126 / yeah。
   void _applyPreset(String provider, {String? email}) {
-    final p = presets[provider]!;
-    var imap = p['imap']!;
-    var smtp = p['smtp']!;
+    final p = _presetOf(provider);
+    var imap = p['imap'] ?? '';
+    var smtp = p['smtp'] ?? '';
     final d = (email ?? '').contains('@') ? email!.split('@').last.toLowerCase() : '';
     if (provider == '网易邮箱' && (d == '126.com' || d == 'yeah.net')) {
       imap = 'imap.$d';
       smtp = 'smtp.$d';
     }
+    // Zoho 欧洲区账户：按邮箱域名换成欧盟服务器。
+    if (provider == 'Zoho Mail' && (d.endsWith('.zoho.eu') || d == 'zoho.eu')) {
+      imap = 'imap.zoho.eu';
+      smtp = 'smtp.zoho.eu';
+    }
     _imapHost.text = imap;
-    _imapPort.text = p['iport']!;
+    _imapPort.text = p['iport'] ?? '993';
     _smtpHost.text = smtp;
-    _smtpPort.text = p['sport']!;
+    _smtpPort.text = p['sport'] ?? '465';
   }
+
+  /// 按 key 取服务商预设；key 不是预设里的名字时回退到「其他邮箱」，避免空断言让整页崩溃。
+  Map<String, String> _presetOf(String provider) =>
+      presets[provider] ?? presets['其他邮箱']!;
 
   void _selectProvider(String provider) {
     setState(() {
@@ -1212,7 +1272,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _showHelp() async {
-    final p = presets[_provider]!;
+    final p = _presetOf(_provider);
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1268,7 +1328,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final account = _makeAccount(
       email: email,
       provider: _provider,
-      authType: presets[_provider]!['auth']!,
+      authType: _presetOf(_provider)['auth']!,
       password: _password.text.trim(),
       imapHost: _imapHost.text.trim(),
       imapPort: _imapPort.text.trim(),
@@ -1387,14 +1447,14 @@ class _LoginScreenState extends State<LoginScreen> {
                     controller: _password,
                     obscureText: _obscure,
                     decoration: InputDecoration(
-                      labelText: tr(presets[_provider]!['auth']!),
+                      labelText: tr(_presetOf(_provider)['auth']!),
                       prefixIcon: const Icon(Icons.lock_outline),
                       suffixIcon: IconButton(
                         icon: Icon(_obscure ? Icons.visibility_off : Icons.visibility),
                         onPressed: () => setState(() => _obscure = !_obscure),
                       ),
                     ),
-                    validator: (v) => (v == null || v.trim().isEmpty) ? trf('请输入{0}', [tr(presets[_provider]!['auth']!)]) : null,
+                    validator: (v) => (v == null || v.trim().isEmpty) ? trf('请输入{0}', [tr(_presetOf(_provider)['auth']!)]) : null,
                   ),
                   TextButton.icon(
                     icon: Icon(_advanced ? Icons.expand_less : Icons.expand_more),
@@ -1444,7 +1504,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   TextButton.icon(
                     onPressed: _showHelp,
                     icon: const Icon(Icons.help_outline, size: 18),
-                    label: Text(trf('如何获取{0}？', [tr(presets[_provider]!['auth']!)])),
+                    label: Text(trf('如何获取{0}？', [tr(_presetOf(_provider)['auth']!)])),
                   ),
                   const SizedBox(height: 4),
                   Text(

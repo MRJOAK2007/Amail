@@ -23,7 +23,7 @@ Amail 是一款基于 Flutter 的安卓多邮箱客户端，把多个邮箱账�
 
 ## 下载安装
 
-前往 [Releases](https://github.com/MRJOAK2007/Amail/releases/latest) 下载最新的 `Amail-v1.0.2.apk`，在手机上安装即可（需允许安装未知来源应用）。安装包会覆盖旧版本，账号与邮件缓存会保留。
+前往 [Releases](https://github.com/MRJOAK2007/Amail/releases/latest) 下载最新的 `Amail-v1.0.3.apk`，在手机上安装即可（需允许安装未知来源应用）。安装包会覆盖旧版本，账号与邮件缓存会保留。
 
 > 要求 Android 4.4（API 19）及以上。
 
