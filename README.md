@@ -1,4 +1,4 @@
-# Amail——All mail
+# Amail
 
 > 一个 App，收下所有邮箱。
 
@@ -17,10 +17,11 @@ Amail 是一款基于 Flutter 的安卓多邮箱客户端，把多个邮箱账�
 - **暗夜模式**：跟随系统，也可在设置中切换浅色 / 深色
 - **本地缓存**：邮件缓存在本机，离线也能查看
 - **检查更新**：设置页内直接检测 GitHub 上的新版本
+- **多语言**：支持简体中文与 English，默认跟随系统语言，也可在设置中手动切换
 
 ## 下载安装
 
-前往 [Releases](https://github.com/MRJOAK2007/Amail/releases/latest) 下载最新的 `Amail-v1.0.0.apk`，在手机上安装即可（需允许安装未知来源应用）。安装包会覆盖旧版本，账号与邮件缓存会保留。
+前往 [Releases](https://github.com/MRJOAK2007/Amail/releases/latest) 下载最新的 `Amail-v1.0.1.apk`，在手机上安装即可（需允许安装未知来源应用）。安装包会覆盖旧版本，账号与邮件缓存会保留。
 
 > 要求 Android 4.4（API 19）及以上。
 

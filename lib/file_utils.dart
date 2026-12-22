@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'l10n.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// 保存附件到应用外部专属目录，返回文件路径。
@@ -34,7 +35,7 @@ class FileOpener {
     try {
       await _channel.invokeMethod('openFile', {'path': path});
     } on PlatformException catch (e) {
-      throw Exception(e.message ?? '无法打开文件');
+      throw Exception(e.message ?? tr('无法打开文件'));
     }
   }
 }

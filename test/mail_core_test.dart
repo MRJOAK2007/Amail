@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:unified_mail/l10n.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:enough_mail/enough_mail.dart' show SocketType;
 import 'package:unified_mail/main.dart';
@@ -8,6 +9,7 @@ import 'package:unified_mail/mail_service.dart' show socketTypeForPort, RawMail;
 import 'package:enough_mail/enough_mail.dart' show MimeMessage;
 
 void main() {
+  appLanguageNotifier.value = 'zh';
   group('服务商自动识别', () {
     test('常见域名识别到正确服务商', () {
       expect(providerForEmail('a@qq.com'), 'QQ 邮箱');

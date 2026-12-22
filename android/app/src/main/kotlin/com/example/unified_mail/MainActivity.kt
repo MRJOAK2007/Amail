@@ -45,6 +45,7 @@ class MainActivity: FlutterActivity() {
             setDataAndType(uri, mime)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        startActivity(Intent.createChooser(intent, "打开附件"))
+        val zh = java.util.Locale.getDefault().language.startsWith("zh")
+        startActivity(Intent.createChooser(intent, if (zh) "打开附件" else "Open attachment"))
     }
 }

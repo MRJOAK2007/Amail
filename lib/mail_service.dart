@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:enough_mail/enough_mail.dart';
 
 import 'file_utils.dart' show stripHtml;
+import 'l10n.dart';
 
 /// 所有网络操作的最长等待时间，避免弱网下无限转圈。
 const Duration kMailTimeout = Duration(seconds: 40);
@@ -200,7 +201,7 @@ class MailService {
     }
     if (!probe.ok) {
       // 服务器明确拒绝了登录：抛带原文的字符串，让 describeMailError 翻译
-      throw probe.raw.isNotEmpty ? probe.raw : '服务器拒绝登录（无详细信息）';
+      throw probe.raw.isNotEmpty ? probe.raw : tr('服务器拒绝登录（无详细信息）');
     }
 
     // 探测通过，再走 enough_mail 建立正常收发连接。
@@ -491,7 +492,7 @@ class RawMail {
     final fromName = (m.from != null && m.from!.isNotEmpty)
         ? (m.from!.first.personalName ?? fromAddr)
         : fromAddr;
-    final subject = m.decodeSubject() ?? '(无主题)';
+    final subject = m.decodeSubject() ?? tr('(无主题)');
     final plain = m.decodeTextPlainPart();
     final html = m.decodeTextHtmlPart();
     // 保留 HTML 原文（含图片/排版），详情页用它渲染富文本。
