@@ -559,7 +559,7 @@ class Mail {
     this.htmlBody = '',
     required this.time,
     required this.risk,
-    this.flagged = false,
+    this.starred = false,
     this.read = false,
     this.pinned = false,
     this.deletedAt,
@@ -578,7 +578,7 @@ class Mail {
         'htmlBody': htmlBody,
         'time': time,
         'risk': risk.toJson(),
-        'flagged': flagged,
+        'starred': starred,
         'read': read,
         'pinned': pinned,
         'deletedAt': deletedAt?.toIso8601String(),
@@ -597,7 +597,7 @@ class Mail {
         htmlBody: m['htmlBody'] ?? '',
         time: m['time'] ?? '',
         risk: Risk.fromJson(Map<String, dynamic>.from(m['risk'] ?? {})),
-        flagged: m['flagged'] ?? false,
+        starred: m['starred'] ?? false,
         read: m['read'] ?? false,
         pinned: m['pinned'] ?? false,
         deletedAt: m['deletedAt'] != null ? DateTime.tryParse(m['deletedAt']) : null,
@@ -813,13 +813,13 @@ class MailStore {
     save();
   }
 
-  void toggleFlag(Mail mail) { mail.flagged = !mail.flagged; save(); }
-  void toggleFlagIfNeeded(Mail mail) { if (!mail.flagged) { mail.flagged = true; save(); } }
-  /// 批量设置标红状态：内存里一次改完，只序列化保存一次。
-  /// 多选标红/取消标红时若每封都 save()，大邮件正文会让主线程卡顿。
-  void setFlaggedBatch(List<Mail> mails, {required bool flagged}) {
+  void toggleStar(Mail mail) { mail.starred = !mail.starred; save(); }
+  void toggleStarIfNeeded(Mail mail) { if (!mail.starred) { mail.starred = true; save(); } }
+  /// 批量设置星标状态：内存里一次改完，只序列化保存一次。
+  /// 多选星标/取消星标时若每封都 save()，大邮件正文会让主线程卡顿。
+  void setStarredBatch(List<Mail> mails, {required bool starred}) {
     if (mails.isEmpty) return;
-    for (final m in mails) { m.flagged = flagged; }
+    for (final m in mails) { m.starred = starred; }
     save();
   }
   void togglePin(Mail mail) { mail.pinned = !mail.pinned; save(); }
@@ -924,7 +924,7 @@ class MailStore {
       } else {
         // 保留本地状态（标红/置顶/已读），仅更新服务器返回的基础信息
         final old = inbox[idx];
-        mail.flagged = old.flagged || mail.flagged;
+        mail.starred = old.starred || mail.starred;
         mail.pinned = old.pinned;
         mail.read = old.read || mail.read;
         inbox[idx] = mail;
@@ -1051,11 +1051,11 @@ class MailStore {
   void syncFlagToServer(Mail mail) {
     final a = _accountByEmail(mail.accountEmail);
     if (a == null || !_isRealAccount(a) || mail.serverUid == null) return;
-    mailService.setFlagged(
+    mailService.setStarred(
       email: a.email, password: a.password,
       imapHost: a.imapHost, imapPort: int.tryParse(a.imapPort) ?? 993,
       smtpHost: a.smtpHost, smtpPort: int.tryParse(a.smtpPort) ?? 465,
-      uid: mail.serverUid!, flagged: mail.flagged,
+      uid: mail.serverUid!, starred: mail.starred,
     );
   }
 
@@ -2095,9 +2095,9 @@ class _MailListScreenState extends State<MailListScreen> {
       return IconButton(icon: const Icon(Icons.restore), onPressed: _restoreSelected, tooltip: tr('恢复'));
     }
     if (widget.folder == MailFolder.starred) {
-      return IconButton(icon: const Icon(Icons.star), onPressed: _unflagSelected, tooltip: tr('取消标红'));
+      return IconButton(icon: const Icon(Icons.star), onPressed: _unstarSelected, tooltip: tr('Unstar'));
     }
-    return IconButton(icon: const Icon(Icons.star_border), onPressed: _flagSelected, tooltip: tr('标红'));
+    return IconButton(icon: const Icon(Icons.star_border), onPressed: _starSelected, tooltip: tr('Star'));
   }
 
   Widget _buildTile(BuildContext context, Mail mail) {
