@@ -441,6 +441,20 @@ String? providerLogo(String value) {
   // Outlook（优先于通用 microsoft）
   if (s.contains('outlook') || s.contains('hotmail') || s.contains('office365') ||
       s.contains('live.com') || s.contains('msn')) return 'assets/icons/outlook.png';
+  // Yahoo Mail
+  if (s.contains('yahoo') || s.contains('ymail') || s.contains('rocketmail')) return 'assets/icons/yahoo.png';
+  // iCloud
+  if (s.contains('icloud') || s.contains('me.com') || s.contains('mac.com')) return 'assets/icons/icloud.png';
+  // AOL Mail
+  if (s.contains('aol')) return 'assets/icons/aol.png';
+  // GMX
+  if (s.contains('gmx')) return 'assets/icons/gmx.png';
+  // mail.com
+  if (s.contains('mail.com') || s.contains('email.com') || s.contains('usa.com') || s.contains('consultant.com')) return 'assets/icons/mailcom.png';
+  // Zoho Mail
+  if (s.contains('zoho')) return 'assets/icons/zoho.png';
+  // Fastmail
+  if (s.contains('fastmail')) return 'assets/icons/fastmail.png';
   // 阿里云邮箱
   if (s.contains('aliyun') || s.contains('阿里云')) return 'assets/icons/aliyun.png';
   // 139 邮箱
@@ -1407,7 +1421,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     decoration:  InputDecoration(
                         labelText: tr('邮箱服务商'), prefixIcon: Icon(Icons.mail_outline)),
                     isExpanded: true,
-                    items: presets.keys.map((k) => DropdownMenuItem<String>(
+                    items: presets.keys.where((k) => currentLanguageCode() == 'zh' || !['QQ 邮箱', '网易邮箱', '阿里云邮箱', '139 邮箱'].contains(k)).map((k) => DropdownMenuItem<String>(
                       value: k,
                       child: Row(children: [
                         providerAvatar(k, size: 22),
