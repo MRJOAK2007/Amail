@@ -335,7 +335,7 @@ class MailService {
   }
 
   /// 标记/取消星标同步到服务器。
-  Future<void> setFlagged({
+  Future<void> setStarred({
     required String email,
     required String password,
     required String imapHost,
@@ -343,7 +343,7 @@ class MailService {
     required String smtpHost,
     int smtpPort = 465,
     required int uid,
-    required bool flagged,
+    required bool starred,
   }) async {
     try {
       final client = _clientFor(
@@ -352,7 +352,7 @@ class MailService {
       );
       if (!client.isConnected) await client.connect().timeout(kMailTimeout);
       await client.selectInbox().timeout(kMailTimeout);
-      if (flagged) {
+      if (starred) {
         await client.markFlagged(MessageSequence.fromId(uid, isUid: true));
       } else {
         await client.markUnflagged(MessageSequence.fromId(uid, isUid: true));

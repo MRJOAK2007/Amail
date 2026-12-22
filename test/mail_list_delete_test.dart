@@ -207,25 +207,25 @@ void main() {
     expect(replied?.id, '1', reason: '点回信应带上原邮件进入写邮件页');
   });
 
-  testWidgets('星标文件夹多选：显示取消标红，点击后取消标红', (tester) async {
+  testWidgets('星标文件夹多选：显示取消星标，点击后取消星标', (tester) async {
     final flagged = _mail('1', '邮件甲');
-    flagged.flagged = true;
+    flagged.starred = true;
     final plain = _mail('2', '邮件乙');
     final store = await _store(inbox: [flagged, plain]);
     await tester.pumpWidget(_app(store, MailFolder.starred, () {}));
 
     await tester.tap(find.byTooltip(tr('多选')));
     await tester.pump();
-    expect(find.byTooltip(tr('取消标红')), findsOneWidget,
-        reason: '星标文件夹多选应显示取消标红');
-    expect(find.byTooltip(tr('标红')), findsNothing);
+    expect(find.byTooltip(tr('取消星标')), findsOneWidget,
+        reason: '星标文件夹多选应显示取消星标');
+    expect(find.byTooltip(tr('星标')), findsNothing);
 
     await tester.tap(find.text('邮件甲'));
     await tester.pump();
-    await tester.tap(find.byTooltip(tr('取消标红')));
+    await tester.tap(find.byTooltip(tr('取消星标')));
     await tester.pumpAndSettle();
-    expect(flagged.flagged, false, reason: '取消标红后邮件不再标红');
-    expect(plain.flagged, false);
+    expect(flagged.starred, false, reason: '取消星标后邮件不再星标');
+    expect(plain.starred, false);
   });
 
   testWidgets('回收站多选：显示恢复，点击后邮件批量恢复到收件箱', (tester) async {
@@ -236,7 +236,7 @@ void main() {
     await tester.pump();
     expect(find.byTooltip(tr('恢复')), findsOneWidget,
         reason: '回收站多选应显示恢复');
-    expect(find.byTooltip(tr('标红')), findsNothing);
+    expect(find.byTooltip(tr('星标')), findsNothing);
 
     await tester.tap(find.text('邮件甲'));
     await tester.tap(find.text('邮件乙'));
@@ -249,7 +249,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('批量标红：多封大正文邮件一次设置完成，结果不遗漏', (tester) async {
+  testWidgets('批量星标：多封大正文邮件一次设置完成，结果不遗漏', (tester) async {
     // 每封带大正文，用来确保走的是批量 save（逐封 save 会明显卡顿）。
     final bigBody = '正文' * 2000;
     final mails = List.generate(40, (i) => Mail(
@@ -269,14 +269,14 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip(tr('全选')));
     await tester.pump();
-    await tester.tap(find.byTooltip(tr('标红')));
+    await tester.tap(find.byTooltip(tr('星标')));
     await tester.pumpAndSettle();
 
-    expect(store.inbox.where((m) => m.flagged).length, 40,
-        reason: '批量标红后所有选中邮件都应标红，且不遗漏');
+    expect(store.inbox.where((m) => m.starred).length, 40,
+        reason: '批量星标后所有选中邮件都应星标，且不遗漏');
   });
 
-  testWidgets('星标文件夹多封批量取消标红：全部取消且不卡顿', (tester) async {
+  testWidgets('星标文件夹多封批量取消星标：全部取消且不卡顿', (tester) async {
     final bigBody = '正文' * 2000;
     final mails = List.generate(20, (i) => Mail(
       id: '${i + 1}',
@@ -287,7 +287,7 @@ void main() {
       body: bigBody,
       time: '10:00',
       risk: const Risk(0, '正常', '可信来源'),
-      flagged: true,
+      starred: true,
     ));
     final store = await _store(inbox: mails);
     await tester.pumpWidget(_app(store, MailFolder.starred, () {}));
@@ -296,10 +296,10 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip(tr('全选')));
     await tester.pump();
-    await tester.tap(find.byTooltip(tr('取消标红')));
+    await tester.tap(find.byTooltip(tr('取消星标')));
     await tester.pumpAndSettle();
 
-    expect(store.inbox.any((m) => m.flagged), false,
-        reason: '批量取消标红后不应再有标红邮件');
+    expect(store.inbox.any((m) => m.starred), false,
+        reason: '批量取消星标后不应再有星标邮件');
   });
 }

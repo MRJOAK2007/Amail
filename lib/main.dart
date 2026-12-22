@@ -540,7 +540,7 @@ class Mail {
   final String htmlBody;
   final String time;
   final Risk risk;
-  bool flagged;
+  bool starred;
   bool read;
   bool pinned;
   DateTime? deletedAt;
@@ -559,7 +559,7 @@ class Mail {
     this.htmlBody = '',
     required this.time,
     required this.risk,
-    this.flagged = false,
+    this.starred = false,
     this.read = false,
     this.pinned = false,
     this.deletedAt,
@@ -578,7 +578,7 @@ class Mail {
         'htmlBody': htmlBody,
         'time': time,
         'risk': risk.toJson(),
-        'flagged': flagged,
+        'starred': starred,
         'read': read,
         'pinned': pinned,
         'deletedAt': deletedAt?.toIso8601String(),
@@ -597,7 +597,7 @@ class Mail {
         htmlBody: m['htmlBody'] ?? '',
         time: m['time'] ?? '',
         risk: Risk.fromJson(Map<String, dynamic>.from(m['risk'] ?? {})),
-        flagged: m['flagged'] ?? false,
+        starred: m['starred'] ?? false,
         read: m['read'] ?? false,
         pinned: m['pinned'] ?? false,
         deletedAt: m['deletedAt'] != null ? DateTime.tryParse(m['deletedAt']) : null,
@@ -620,7 +620,7 @@ class Mail {
       htmlBody: raw.htmlBody,
       time: time,
       risk: analyzeSource(raw.fromAddr, raw.from, raw.subject, raw.body),
-      flagged: raw.isFlagged,
+      starred: raw.isFlagged,
       read: raw.isRead,
       attachments: raw.attachments,
       serverUid: raw.uid,
@@ -813,13 +813,13 @@ class MailStore {
     save();
   }
 
-  void toggleFlag(Mail mail) { mail.flagged = !mail.flagged; save(); }
-  void toggleFlagIfNeeded(Mail mail) { if (!mail.flagged) { mail.flagged = true; save(); } }
-  /// 批量设置标红状态：内存里一次改完，只序列化保存一次。
-  /// 多选标红/取消标红时若每封都 save()，大邮件正文会让主线程卡顿。
-  void setFlaggedBatch(List<Mail> mails, {required bool flagged}) {
+  void toggleStar(Mail mail) { mail.starred = !mail.starred; save(); }
+  void toggleStarIfNeeded(Mail mail) { if (!mail.starred) { mail.starred = true; save(); } }
+  /// 批量设置星标状态：内存里一次改完，只序列化保存一次。
+  /// 多选星标/取消星标时若每封都 save()，大邮件正文会让主线程卡顿。
+  void setStarredBatch(List<Mail> mails, {required bool starred}) {
     if (mails.isEmpty) return;
-    for (final m in mails) { m.flagged = flagged; }
+    for (final m in mails) { m.starred = starred; }
     save();
   }
   void togglePin(Mail mail) { mail.pinned = !mail.pinned; save(); }
@@ -922,9 +922,9 @@ class MailStore {
         inbox.insert(0, mail);
         added++;
       } else {
-        // 保留本地状态（标红/置顶/已读），仅更新服务器返回的基础信息
+        // 保留本地状态（星标/置顶/已读），仅更新服务器返回的基础信息
         final old = inbox[idx];
-        mail.flagged = old.flagged || mail.flagged;
+        mail.starred = old.starred || mail.starred;
         mail.pinned = old.pinned;
         mail.read = old.read || mail.read;
         inbox[idx] = mail;
@@ -1047,21 +1047,21 @@ class MailStore {
     return targets.length;
   }
 
-  /// 只把当前标红状态同步到服务器（不改本地状态、不保存）。批量操作时复用。
-  void syncFlagToServer(Mail mail) {
+  /// 只把当前星标状态同步到服务器（不改本地状态、不保存）。批量操作时复用。
+  void syncStarToServer(Mail mail) {
     final a = _accountByEmail(mail.accountEmail);
     if (a == null || !_isRealAccount(a) || mail.serverUid == null) return;
-    mailService.setFlagged(
+    mailService.setStarred(
       email: a.email, password: a.password,
       imapHost: a.imapHost, imapPort: int.tryParse(a.imapPort) ?? 993,
       smtpHost: a.smtpHost, smtpPort: int.tryParse(a.smtpPort) ?? 465,
-      uid: mail.serverUid!, flagged: mail.flagged,
+      uid: mail.serverUid!, starred: mail.starred,
     );
   }
 
-  /// 标红同步到服务器（真实账号）。
-  void toggleFlagSync(Mail mail) {
-    toggleFlag(mail);
+  /// 星标同步到服务器（真实账号）。
+  void toggleStarSync(Mail mail) {
+    toggleStar(mail);
     syncFlagToServer(mail);
   }
 
@@ -1742,7 +1742,7 @@ class HomeScreen extends StatelessWidget {
     final totalUnread = store.unreadCount();
     final totalInbox = store.inbox.length;
     final totalSent = store.sent.length;
-    final starred = store.inbox.where((m) => m.flagged).length;
+    final starred = store.inbox.where((m) => m.starred).length;
 
     return Scaffold(
       appBar: AppBar(
@@ -1922,7 +1922,7 @@ class _MailListScreenState extends State<MailListScreen> {
       case MailFolder.unread:
         return widget.store.inbox.where((m) => !m.read && (widget.accountEmail == null || m.accountEmail == widget.accountEmail)).toList();
       case MailFolder.starred:
-        return widget.store.inbox.where((m) => m.flagged && (widget.accountEmail == null || m.accountEmail == widget.accountEmail)).toList();
+        return widget.store.inbox.where((m) => m.starred && (widget.accountEmail == null || m.accountEmail == widget.accountEmail)).toList();
       case MailFolder.sent:
         return widget.accountEmail == null
             ? widget.store.sent
@@ -2049,17 +2049,17 @@ class _MailListScreenState extends State<MailListScreen> {
         }
       });
 
-  void _flagSelected() {
-    final targets = _mails.where((m) => _selected.contains(m.id) && !m.flagged).toList();
+  void _starSelected() {
+    final targets = _mails.where((m) => _selected.contains(m.id) && !m.starred).toList();
     // 批量改内存 + 只保存一次，避免逐封 save() 全量序列化大邮件正文导致卡顿。
-    widget.store.setFlaggedBatch(targets, flagged: true);
+    widget.store.setStarredBatch(targets, starred: true);
     for (final m in targets) {
-      widget.store.syncFlagToServer(m);
+      widget.store.syncStarToServer(m);
     }
     _changed();
     final n = targets.length;
     _exitMulti();
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(trf('已标红 {0} 封邮件', [n]))));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(trf('已星标 {0} 封邮件', [n]))));
   }
 
   /// 回收站多选：批量恢复到收件箱。
@@ -2068,19 +2068,19 @@ class _MailListScreenState extends State<MailListScreen> {
     _exitMulti();
   }
 
-  /// 星标文件夹多选：把已标红的选中邮件取消标红。
-  void _unflagSelected() {
-    final targets = _mails.where((m) => _selected.contains(m.id) && m.flagged).toList();
+  /// 星标文件夹多选：把已星标的选中邮件取消星标。
+  void _unstarSelected() {
+    final targets = _mails.where((m) => _selected.contains(m.id) && m.starred).toList();
     // 批量改内存 + 只保存一次，避免逐封 save() 全量序列化大邮件正文导致卡顿。
-    widget.store.setFlaggedBatch(targets, flagged: false);
+    widget.store.setStarredBatch(targets, starred: false);
     for (final m in targets) {
-      widget.store.syncFlagToServer(m);
+      widget.store.syncStarToServer(m);
     }
     _changed();
     final n = targets.length;
     _exitMulti();
     ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(trf('已取消标红 {0} 封邮件', [n]))));
+        SnackBar(content: Text(trf('已取消星标 {0} 封邮件', [n]))));
   }
 
   void _deleteSelected() {
@@ -2089,15 +2089,15 @@ class _MailListScreenState extends State<MailListScreen> {
   }
 
   /// 多选操作按钮：按文件夹决定第二个按钮的语义。
-  /// 星标文件夹显示「取消标红」，回收站显示「恢复」，其余显示「标红」。
+  /// 星标文件夹显示「取消星标」，回收站显示「恢复」，其余显示「星标」。
   Widget? _multiActionButton() {
     if (widget.folder == MailFolder.trash) {
       return IconButton(icon: const Icon(Icons.restore), onPressed: _restoreSelected, tooltip: tr('恢复'));
     }
     if (widget.folder == MailFolder.starred) {
-      return IconButton(icon: const Icon(Icons.star), onPressed: _unflagSelected, tooltip: tr('取消标红'));
+      return IconButton(icon: const Icon(Icons.star), onPressed: _unstarSelected, tooltip: tr('取消星标'));
     }
-    return IconButton(icon: const Icon(Icons.star_border), onPressed: _flagSelected, tooltip: tr('标红'));
+    return IconButton(icon: const Icon(Icons.star_border), onPressed: _starSelected, tooltip: tr('星标'));
   }
 
   Widget _buildTile(BuildContext context, Mail mail) {
@@ -2134,7 +2134,7 @@ class _MailListScreenState extends State<MailListScreen> {
         _changed();
       },
       onTogglePin: () { widget.store.togglePin(mail); _changed(); },
-      onToggleFlag: () { widget.store.toggleFlagSync(mail); _changed(); },
+      onToggleFlag: () { widget.store.toggleStarSync(mail); _changed(); },
       onDelete: () => _deleteAnimated([mail]),
     );
   }
@@ -2223,7 +2223,7 @@ class _MailListScreenState extends State<MailListScreen> {
             child: Row(children:  [
               Icon(Icons.swipe, size: 14, color: Colors.grey),
               SizedBox(width: 4),
-              Text(tr('左滑：置顶 / 红标 / 删除    右滑：回信'),
+              Text(tr('左滑：置顶 / 星标 / 删除    右滑：回信'),
                   style: TextStyle(fontSize: 11, color: Colors.grey)),
             ]),
           ),
@@ -2427,7 +2427,7 @@ class _SwipeableMailTileState extends State<SwipeableMailTile> {
               Expanded(child: Text(mail.accountEmail,
                   style: const TextStyle(fontSize: 11, color: Colors.grey),
                   overflow: TextOverflow.ellipsis)),
-              if (mail.flagged) const Icon(Icons.star, color: gYellow, size: 18),
+              if (mail.starred) const Icon(Icons.star, color: gYellow, size: 18),
             ]),
           ],
         ),
@@ -2546,7 +2546,7 @@ class _SlidableMailBodyState extends State<SlidableMailBody>
                   _action(Icons.push_pin, widget.mail.pinned ? tr('取消置顶') : tr('置顶'), Theme.of(context).colorScheme.primary, 74, () {
                     widget.onTogglePin(); _animateTo(0);
                   }),
-                  _action(Icons.star, widget.mail.flagged ? tr('取消红标') : tr('红标'), gYellow, 74, () {
+                  _action(Icons.star, widget.mail.starred ? tr('取消星标') : tr('星标'), gYellow, 74, () {
                     widget.onToggleFlag(); _animateTo(0);
                   }),
                   _action(Icons.delete, tr('删除'), gRed, 74, () {
@@ -2622,9 +2622,9 @@ class DetailScreen extends StatelessWidget {
           IconButton(icon: Icon(mail.pinned ? Icons.push_pin : Icons.push_pin_outlined),
               color: mail.pinned ? Theme.of(context).colorScheme.primary : null, tooltip: mail.pinned ? tr('取消置顶') : tr('置顶'),
               onPressed: () { store.togglePin(mail); done(); }),
-          IconButton(icon: Icon(mail.flagged ? Icons.star : Icons.star_border),
-              color: mail.flagged ? gYellow : null, tooltip: mail.flagged ? tr('取消标红') : tr('标红'),
-              onPressed: () { store.toggleFlagSync(mail); done(); }),
+          IconButton(icon: Icon(mail.starred ? Icons.star : Icons.star_border),
+              color: mail.starred ? gYellow : null, tooltip: mail.starred ? tr('取消星标') : tr('星标'),
+              onPressed: () { store.toggleStarSync(mail); done(); }),
           IconButton(icon: const Icon(Icons.shortcut),
               tooltip: tr('转发'), onPressed: () {
                 Navigator.push(context, MaterialPageRoute(builder: (_) =>
@@ -2721,8 +2721,8 @@ class DetailScreen extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (mail.risk.score >= 60) ...[
               OutlinedButton.icon(
-                icon: const Icon(Icons.star_border), label:  Text(tr('标红这封邮件')),
-                onPressed: () { store.toggleFlagIfNeeded(mail); done(); },
+                icon: const Icon(Icons.star_border), label:  Text(tr('星标这封邮件')),
+                onPressed: () { store.toggleStarIfNeeded(mail); done(); },
               ),
               const SizedBox(height: 8),
             ],
@@ -4253,7 +4253,7 @@ class AboutScreen extends StatelessWidget {
           Text(trf('版本 {0} · 真实邮箱内核', [appVersion]), textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline)),
           const SizedBox(height: 8),
-           Text(tr('一个 App，收下所有邮箱。支持收件、发件、标红、滑动操作与 AI 来源分析。'),
+           Text(tr('一个 App，收下所有邮箱。支持收件、发件、星标、滑动操作与 AI 来源分析。'),
               textAlign: TextAlign.center, style: TextStyle(fontSize: 14, height: 1.6)),
           const SizedBox(height: 24),
           Card(
