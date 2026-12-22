@@ -398,6 +398,40 @@ class MailService {
     await client.moveMessageToInbox(message).timeout(kMailTimeout);
   }
 
+  /// 订阅某账号的 IMAP IDLE 实时推送：服务器支持 IDLE 时，新邮件到达会秒级回调。
+  /// [onNewMail] 收到新邮件的原始 MIME 对象。返回订阅对象，调用方在退出时 cancel。
+  /// 内部用 MailClient.startPolling()，它在支持 IDLE 的服务器上走 IDLE 长连接，
+  /// 否则退化为定时轮询；因此无论服务器是否支持 IDLE 都能工作。
+  Future<StreamSubscription<MailEvent>?> listenForNewMail({
+    required String email,
+    required String password,
+    required String imapHost,
+    int imapPort = 993,
+    required String smtpHost,
+    int smtpPort = 465,
+    required void Function(MimeMessage message) onNewMail,
+  }) async {
+    final client = _clientFor(
+      email: email, password: password, imapHost: imapHost, imapPort: imapPort,
+      smtpHost: smtpHost, smtpPort: smtpPort,
+    );
+    if (!client.isConnected) await client.connect().timeout(kMailTimeout);
+    await client.selectInbox().timeout(kMailTimeout);
+    final sub = client.eventBus.on<MailLoadEvent>().listen((event) {
+      onNewMail(event.message);
+    });
+    await client.startPolling();
+    return sub;
+  }
+
+  /// 停止某账号的 IDLE 实时推送（保留连接，供收发信复用）。
+  Future<void> stopListening(String email) async {
+    final client = _clients[email];
+    if (client != null) {
+      try { await client.stopPolling(); } catch (_) {}
+    }
+  }
+
   /// 断开并移除某个账号的连接。
   Future<void> disconnect(String email) async {
     final client = _clients.remove(email);

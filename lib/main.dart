@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show FontFeature;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -10,7 +11,9 @@ import 'package:enough_mail/enough_mail.dart' show MimeMessage;
 import 'mail_service.dart';
 import 'file_utils.dart';
 import 'mail_html_view.dart';
+import 'notification_service.dart' as notify;
 import 'l10n.dart';
+import 'theme_engine.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -31,14 +34,26 @@ void main() async {
   final prefs = await SharedPreferences.getInstance();
   appLanguageNotifier.value = prefs.getString(kLanguagePref) ?? 'system';
   final themeNotifier = ValueNotifier<ThemeMode>(_loadThemeMode(prefs));
+  final seedColor = prefs.getInt(_kSeedColor);
+  if (seedColor != null) seedColorNotifier.value = Color(seedColor);
+  colorStyleNotifier.value = colorStyleFromName(prefs.getString(kColorStylePref));
+  amoledNotifier.value = prefs.getBool(_kAmoled) ?? false;
+  // 初始化通知渠道与后台轮询（失败不影响主流程）。
+  try {
+    await notify.initNotifications();
+    if (prefs.getBool(notify.kNotifyEnabledPref) ?? false) {
+      await notify.setBackgroundCheckEnabled(true);
+    }
+  } catch (_) {}
   runApp(AmailApp(prefs: prefs, themeNotifier: themeNotifier));
 }
 
 const String appName = 'Amail';
-const String appVersion = '1.0.1';
+const String appVersion = '1.0.2';
 const String githubUrl = 'https://github.com/MRJOAK2007/Amail';
-const String _releasesApi = 'https://api.github.com/repos/MRJOAK2007/Amail/releases/latest';
 const String _kThemeMode = 'theme_mode';
+const String _kSeedColor = 'theme_seed_color';
+const String _kAmoled = 'theme_amoled';
 
 // Google Material You 风格主色
 const Color gBlue = Color(0xFF1A73E8);
@@ -46,6 +61,33 @@ const Color gBlueDark = Color(0xFF8AB4F8);
 const Color gRed = Color(0xFFEA4335);
 const Color gGreen = Color(0xFF34A853);
 const Color gYellow = Color(0xFFFBBC04);
+
+/// 主题种子色（Material You 动态取色）与纯黑 AMOLED 开关。
+/// 主题设置页修改后通知整个 App 重建配色。
+final ValueNotifier<Color> seedColorNotifier = ValueNotifier<Color>(gBlue);
+final ValueNotifier<bool> amoledNotifier = ValueNotifier<bool>(false);
+
+/// 可选主题色（种子色），第一项为默认蓝。
+/// 只保留三个预置色，第四个位置是调色板，任意颜色都能自定义。
+const List<Color> kThemeSeedColors = [
+  Color(0xFF1A73E8), // 蓝
+  Color(0xFF6750A4), // 紫
+  Color(0xFFC5221F), // 红
+];
+
+/// 解析十六进制颜色（如 `#C5221F`、`1A73E8`），格式不正确时返回 null。
+Color? parseHexColor(String input) {
+  var s = input.trim();
+  if (s.startsWith('#')) s = s.substring(1);
+  if (s.length != 6 || !RegExp(r'^[0-9a-fA-F]{6}$').hasMatch(s)) return null;
+  return Color(int.parse('FF$s', radix: 16));
+}
+
+/// 颜色转 6 位大写十六进制（不带 #），用于调色板里的颜色值显示。
+String colorToHex(Color color) {
+  final v = color.value & 0xFFFFFF;
+  return v.toRadixString(16).toUpperCase().padLeft(6, '0');
+}
 
 ThemeMode _loadThemeMode(SharedPreferences prefs) {
   final idx = prefs.getInt(_kThemeMode);
@@ -68,40 +110,59 @@ class AmailApp extends StatelessWidget {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: themeNotifier,
       builder: (context, mode, _) {
-        return ValueListenableBuilder<String>(
-          valueListenable: appLanguageNotifier,
-          builder: (context, _, __) => MaterialApp(
-          title: appName,
-          debugShowCheckedModeBanner: false,
-          themeMode: mode,
-          theme: _buildTheme(Brightness.light),
-          darkTheme: _buildTheme(Brightness.dark),
-          // 界面文字由 tr() 按当前语言返回；这里同时让系统控件（对话框按钮、输入法提示等）跟随语言。
-          locale: resolvedLocale(),
-          supportedLocales: const [Locale('zh'), Locale('en')],
-          localizationsDelegates: const [
-            GlobalMaterialLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-          ],
-          home: AmailEntry(prefs: prefs, themeNotifier: themeNotifier),
-          ),
+        return ValueListenableBuilder<Color>(
+          valueListenable: seedColorNotifier,
+          builder: (context, seed, _) {
+            return ValueListenableBuilder<AmailColorStyle>(
+              valueListenable: colorStyleNotifier,
+              builder: (context, colorStyle, _) {
+                return ValueListenableBuilder<bool>(
+                  valueListenable: amoledNotifier,
+                  builder: (context, amoled, _) {
+                    return ValueListenableBuilder<String>(
+                      valueListenable: appLanguageNotifier,
+                      builder: (context, _, __) => MaterialApp(
+                        title: appName,
+                        debugShowCheckedModeBanner: false,
+                        themeMode: mode,
+                        theme: _buildTheme(Brightness.light, seed, colorStyle, amoled),
+                        darkTheme: _buildTheme(Brightness.dark, seed, colorStyle, amoled),
+                        // 界面文字由 tr() 按当前语言返回；这里同时让系统控件（对话框按钮、输入法提示等）跟随语言。
+                        locale: resolvedLocale(),
+                        supportedLocales: const [Locale('zh'), Locale('en')],
+                        localizationsDelegates: const [
+                          GlobalMaterialLocalizations.delegate,
+                          GlobalWidgetsLocalizations.delegate,
+                          GlobalCupertinoLocalizations.delegate,
+                        ],
+                        home: AmailEntry(prefs: prefs, themeNotifier: themeNotifier),
+                      ),
+                    );
+                  },
+                );
+              },
+            );
+          },
         );
       },
     );
   }
 
-  ThemeData _buildTheme(Brightness brightness) {
+  ThemeData _buildTheme(Brightness brightness, Color seed, AmailColorStyle colorStyle, bool amoled) {
     final isDark = brightness == Brightness.dark;
-    final scheme = ColorScheme.fromSeed(
-      seedColor: gBlue,
-      brightness: brightness,
-      primary: isDark ? gBlueDark : gBlue,
-    );
+    // 纯黑 AMOLED：暗色主题下背景改纯黑，减少发光像素、省电。
+    final pureBlack = isDark && amoled;
+    final bg = pureBlack ? const Color(0xFF000000)
+        : (isDark ? const Color(0xFF121212) : Colors.white);
+    final surface = pureBlack ? const Color(0xFF000000)
+        : (isDark ? const Color(0xFF1E1E1E) : Colors.white);
+    final scheme = buildColorScheme(seed, brightness, colorStyle);
     return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
+      // Flutter 3.0 的开关/单选/复选框默认取 primarySwatch 的蓝色，需显式跟随主题主色
+      toggleableActiveColor: scheme.primary,
       // 统一丝滑页面转场
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
@@ -109,12 +170,12 @@ class AmailApp extends StatelessWidget {
           TargetPlatform.iOS: _SmoothPageTransitionsBuilder(),
         },
       ),
-      scaffoldBackgroundColor: isDark ? const Color(0xFF121212) : Colors.white,
+      scaffoldBackgroundColor: bg,
       appBarTheme: AppBarTheme(
         centerTitle: false,
         elevation: 0,
         scrolledUnderElevation: 0,
-        backgroundColor: isDark ? const Color(0xFF121212) : Colors.white,
+        backgroundColor: bg,
         foregroundColor: isDark ? Colors.white : const Color(0xFF202124),
         titleTextStyle: TextStyle(
           fontSize: 20,
@@ -124,25 +185,26 @@ class AmailApp extends StatelessWidget {
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+        backgroundColor: surface,
         elevation: 0,
-        indicatorColor: isDark ? const Color(0xFF2A3A4A) : const Color(0xFFD3E3FD),
+        indicatorColor: scheme.primaryContainer,
         labelTextStyle: MaterialStateProperty.resolveWith((states) => TextStyle(
           fontSize: 12,
           color: states.contains(MaterialState.selected)
-              ? (isDark ? gBlueDark : gBlue)
+              ? scheme.primary
               : (isDark ? Colors.grey.shade400 : Colors.grey.shade600),
         )),
       ),
       cardTheme: CardTheme(
-        color: isDark ? const Color(0xFF1E1E1E) : Colors.white,
+        color: surface,
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
         filled: true,
-        fillColor: isDark ? const Color(0xFF1E1E1E) : const Color(0xFFF8F9FA),
+        fillColor: pureBlack ? const Color(0xFF121212)
+            : (isDark ? const Color(0xFF1E1E1E) : const Color(0xFFF8F9FA)),
       ),
       dividerTheme: DividerThemeData(
         color: isDark ? Colors.white.withOpacity(0.08) : const Color(0xFFE8EAED),
@@ -150,7 +212,7 @@ class AmailApp extends StatelessWidget {
         space: 1,
       ),
       listTileTheme: ListTileThemeData(
-        iconColor: isDark ? gBlueDark : gBlue,
+        iconColor: scheme.primary,
       ),
     );
   }
@@ -601,11 +663,15 @@ Risk analyzeSource(String fromAddr, String fromName, String subject, String body
   return Risk(score, level, reasons.join('；'));
 }
 
+/// 本地存储键。公开给后台通知服务复用（后台 isolate 里独立读取账号与收件箱）。
+const String kAccountsKey = 'accounts';
+const String kInboxKey = 'inbox';
+
 class MailStore {
   static const int autoDeleteDays = 15;
   static const String _kLoggedIn = 'logged_in';
-  static const String _kAccounts = 'accounts';
-  static const String _kInbox = 'inbox';
+  static const String _kAccounts = kAccountsKey;
+  static const String _kInbox = kInboxKey;
   static const String _kSent = 'sent';
   static const String _kTrash = 'trash';
 
@@ -721,6 +787,13 @@ class MailStore {
 
   void toggleFlag(Mail mail) { mail.flagged = !mail.flagged; save(); }
   void toggleFlagIfNeeded(Mail mail) { if (!mail.flagged) { mail.flagged = true; save(); } }
+  /// 批量设置标红状态：内存里一次改完，只序列化保存一次。
+  /// 多选标红/取消标红时若每封都 save()，大邮件正文会让主线程卡顿。
+  void setFlaggedBatch(List<Mail> mails, {required bool flagged}) {
+    if (mails.isEmpty) return;
+    for (final m in mails) { m.flagged = flagged; }
+    save();
+  }
   void togglePin(Mail mail) { mail.pinned = !mail.pinned; save(); }
   void markRead(Mail mail) { mail.read = true; save(); }
 
@@ -834,6 +907,18 @@ class MailStore {
     return added;
   }
 
+  /// 实时推送收到一封新邮件：转换、去重、合并进内存收件箱并持久化。
+  /// 返回新插入的 Mail；若已存在（重复推送）返回 null。
+  Mail? addRealtimeMail(MimeMessage message, String accountEmail) {
+    final raw = RawMail.fromMime(message);
+    final mail = Mail.fromRaw(raw, accountEmail);
+    if (inbox.any((m) => m.id == mail.id)) return null;
+    if (raw.source != null) mimeCache[mail.id] = raw.source!;
+    inbox.insert(0, mail);
+    save();
+    return mail;
+  }
+
   /// 从真实服务器拉取所有真实账号的收件箱。
   Future<int> fetchAll({int count = 40}) async {
     var total = 0;
@@ -901,6 +986,11 @@ class MailStore {
   /// 标记已读同步到服务器（真实账号）。
   void markReadSync(Mail mail) {
     markRead(mail);
+    _syncSeenToServer(mail);
+  }
+
+  /// 只把已读状态同步到服务器（不改本地状态、不保存）。批量操作时复用。
+  void _syncSeenToServer(Mail mail) {
     final a = _accountByEmail(mail.accountEmail);
     if (a == null || !_isRealAccount(a) || mail.serverUid == null) return;
     mailService.markSeen(
@@ -911,9 +1001,26 @@ class MailStore {
     );
   }
 
-  /// 标红同步到服务器（真实账号）。
-  void toggleFlagSync(Mail mail) {
-    toggleFlag(mail);
+  /// 全部已读：把收件箱（或指定账号的收件箱）里的未读邮件一次标为已读，
+  /// 本地只保存一次（避免大正文邮件逐封序列化卡顿），再逐封同步到服务器。
+  /// 返回本次改为已读的邮件数。
+  int markAllRead({String? accountEmail}) {
+    final targets = inbox
+        .where((m) => !m.read && (accountEmail == null || m.accountEmail == accountEmail))
+        .toList();
+    if (targets.isEmpty) return 0;
+    for (final m in targets) {
+      m.read = true;
+    }
+    save();
+    for (final m in targets) {
+      _syncSeenToServer(m);
+    }
+    return targets.length;
+  }
+
+  /// 只把当前标红状态同步到服务器（不改本地状态、不保存）。批量操作时复用。
+  void syncFlagToServer(Mail mail) {
     final a = _accountByEmail(mail.accountEmail);
     if (a == null || !_isRealAccount(a) || mail.serverUid == null) return;
     mailService.setFlagged(
@@ -922,6 +1029,12 @@ class MailStore {
       smtpHost: a.smtpHost, smtpPort: int.tryParse(a.smtpPort) ?? 465,
       uid: mail.serverUid!, flagged: mail.flagged,
     );
+  }
+
+  /// 标红同步到服务器（真实账号）。
+  void toggleFlagSync(Mail mail) {
+    toggleFlag(mail);
+    syncFlagToServer(mail);
   }
 
   /// 删除同步到服务器：真实账号移到服务器回收站（可恢复），不永久删除。
@@ -1368,8 +1481,82 @@ class MailHome extends StatefulWidget {
   State<MailHome> createState() => _MailHomeState();
 }
 
-class _MailHomeState extends State<MailHome> {
+class _MailHomeState extends State<MailHome> with WidgetsBindingObserver {
   int _tab = 0;
+  // IMAP IDLE 实时推送：每个账号一个订阅，进入前台时建立，离开/销毁时释放。
+  final List<dynamic> _realtimeSubs = [];
+  bool _realtimeStarted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _startRealtimeSync();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopRealtimeSync();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // App 回到前台时重连 IDLE；进入后台时释放订阅，由后台轮询接管。
+    if (state == AppLifecycleState.resumed && !_realtimeStarted) {
+      _startRealtimeSync();
+    } else if (state == AppLifecycleState.paused) {
+      _stopRealtimeSync();
+      _realtimeStarted = false;
+    }
+  }
+
+  Future<void> _startRealtimeSync() async {
+    if (_realtimeStarted) return;
+    _realtimeStarted = true;
+    final store = widget.store;
+    for (final a in store.accounts) {
+      if (!MailStore.isRealAccount(a)) continue;
+      try {
+        final sub = await store.mailService.listenForNewMail(
+          email: a.email, password: a.password,
+          imapHost: a.imapHost, imapPort: int.tryParse(a.imapPort) ?? 993,
+          smtpHost: a.smtpHost, smtpPort: int.tryParse(a.smtpPort) ?? 465,
+          onNewMail: (message) {
+            final mail = store.addRealtimeMail(message, a.email);
+            if (mail == null) return; // 重复推送，忽略
+            notify.showNewMailNotifications([mail], isZh: _localeIsZh());
+            if (mounted) _refresh();
+          },
+        );
+        if (sub != null) _realtimeSubs.add(sub);
+      } catch (_) {
+        // 单个账号 IDLE 失败不影响其它账号与正常收信（后台轮询兜底）。
+      }
+    }
+  }
+
+  void _stopRealtimeSync() {
+    for (final sub in _realtimeSubs) {
+      try { (sub as dynamic).cancel(); } catch (_) {}
+    }
+    _realtimeSubs.clear();
+    for (final a in widget.store.accounts) {
+      widget.store.mailService.stopListening(a.email);
+    }
+  }
+
+  bool _localeIsZh() {
+    final lang = appLanguageNotifier.value;
+    if (lang == 'zh') return true;
+    if (lang == 'en') return false;
+    try {
+      return WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'zh';
+    } catch (_) {
+      return true;
+    }
+  }
 
   void _refresh() => setState(() {});
 
@@ -1465,8 +1652,8 @@ class HomeScreen extends StatelessWidget {
       trailing: count > 0
           ? Container(
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
-              decoration: BoxDecoration(color: gBlue.withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
-              child: Text('$count', style: const TextStyle(color: gBlue, fontSize: 12, fontWeight: FontWeight.w600)),
+              decoration: BoxDecoration(color: color.withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
+              child: Text('$count', style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600)),
             )
           : null,
       onTap: onTap,
@@ -1477,6 +1664,7 @@ class HomeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final cs = theme.colorScheme;
     final totalUnread = store.unreadCount();
     final totalInbox = store.inbox.length;
     final totalSent = store.sent.length;
@@ -1515,15 +1703,15 @@ class HomeScreen extends StatelessWidget {
             padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
             child: Text(tr('常用文件夹'), style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
           ),
-          _folderTile(context, icon: Icons.all_inbox, color: gBlue, label: tr('全部收件箱'),
+          _folderTile(context, icon: Icons.all_inbox, color: cs.primary, label: tr('全部收件箱'),
               count: totalInbox, onTap: () => _openFolder(context, MailFolder.inbox)),
-          _folderTile(context, icon: Icons.mail_outline, color: const Color(0xFF1A73E8), label: tr('全部未读邮件'),
+          _folderTile(context, icon: Icons.mail_outline, color: cs.secondary, label: tr('全部未读邮件'),
               count: totalUnread, onTap: () => _openFolder(context, MailFolder.unread)),
-          _folderTile(context, icon: Icons.send, color: gGreen, label: tr('全部已发邮件'),
+          _folderTile(context, icon: Icons.send, color: cs.tertiary, label: tr('全部已发邮件'),
               count: totalSent, onTap: () => onGoTab(2)),
           _folderTile(context, icon: Icons.star, color: gYellow, label: tr('全部星标邮件'),
               count: starred, onTap: () => _openFolder(context, MailFolder.starred)),
-          _folderTile(context, icon: Icons.delete_outline, color: gRed, label: tr('回收站'),
+          _folderTile(context, icon: Icons.delete_outline, color: cs.error, label: tr('回收站'),
               count: store.trash.length, onTap: () => _openFolder(context, MailFolder.trash)),
 
            Padding(
@@ -1535,9 +1723,9 @@ class HomeScreen extends StatelessWidget {
                 title: Text(a.email, overflow: TextOverflow.ellipsis),
                 trailing: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
-                  decoration: BoxDecoration(color: gBlue.withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
+                  decoration: BoxDecoration(color: cs.primary.withOpacity(0.12), borderRadius: BorderRadius.circular(12)),
                   child: Text('${store.unreadCount(accountEmail: a.email)}',
-                      style: const TextStyle(color: gBlue, fontSize: 12, fontWeight: FontWeight.w600)),
+                      style: TextStyle(color: cs.primary, fontSize: 12, fontWeight: FontWeight.w600)),
                 ),
                 onTap: () => _openFolder(context, MailFolder.inbox, accountEmail: a.email),
               )),
@@ -1747,6 +1935,19 @@ class _MailListScreenState extends State<MailListScreen> {
       });
 
   bool _syncing = false;
+
+  /// 全部已读：当前文件夹（或当前账号）里的未读邮件一次标为已读，并提示数量。
+  void _markAllRead() {
+    final n = widget.store.markAllRead(accountEmail: widget.accountEmail);
+    _changed();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(n == 0
+          ? tr('没有未读邮件')
+          : (n == 1 ? tr('已将 1 封邮件标为已读') : trf('已将 {0} 封邮件标为已读', [n]))),
+    ));
+  }
+
   Future<void> _sync() async {
     if (_syncing || !widget.store.hasRealAccount) return;
     setState(() => _syncing = true);
@@ -1775,10 +1976,11 @@ class _MailListScreenState extends State<MailListScreen> {
       });
 
   void _flagSelected() {
-    final targets = _mails.where((m) => _selected.contains(m.id)).toList();
+    final targets = _mails.where((m) => _selected.contains(m.id) && !m.flagged).toList();
+    // 批量改内存 + 只保存一次，避免逐封 save() 全量序列化大邮件正文导致卡顿。
+    widget.store.setFlaggedBatch(targets, flagged: true);
     for (final m in targets) {
-      if (m.flagged) continue;
-      widget.store.toggleFlagSync(m);
+      widget.store.syncFlagToServer(m);
     }
     _changed();
     final n = targets.length;
@@ -1795,8 +1997,10 @@ class _MailListScreenState extends State<MailListScreen> {
   /// 星标文件夹多选：把已标红的选中邮件取消标红。
   void _unflagSelected() {
     final targets = _mails.where((m) => _selected.contains(m.id) && m.flagged).toList();
+    // 批量改内存 + 只保存一次，避免逐封 save() 全量序列化大邮件正文导致卡顿。
+    widget.store.setFlaggedBatch(targets, flagged: false);
     for (final m in targets) {
-      widget.store.toggleFlagSync(m);
+      widget.store.syncFlagToServer(m);
     }
     _changed();
     final n = targets.length;
@@ -1926,6 +2130,14 @@ class _MailListScreenState extends State<MailListScreen> {
                         : const Icon(Icons.sync),
                     onPressed: _syncing ? null : _sync,
                     tooltip: tr('同步邮件'),
+                  ),
+                // 收件箱 / 未读邮件文件夹有未读时显示「全部已读」
+                if ((widget.folder == MailFolder.inbox || widget.folder == MailFolder.unread) &&
+                    mails.any((m) => !m.read))
+                  IconButton(
+                    icon: const Icon(Icons.mark_email_read_outlined),
+                    onPressed: _markAllRead,
+                    tooltip: tr('全部已读'),
                   ),
                 IconButton(icon: const Icon(Icons.checklist), onPressed: _enterMulti, tooltip: tr('多选')),
               ],
@@ -2112,7 +2324,7 @@ class _SwipeableMailTileState extends State<SwipeableMailTile> {
           child: Text(mail.from.substring(0, 1), style: TextStyle(color: mail.risk.color)),
         ),
         title: Row(children: [
-          if (mail.pinned) const Icon(Icons.push_pin, size: 13, color: gBlue),
+          if (mail.pinned) Icon(Icons.push_pin, size: 13, color: Theme.of(context).colorScheme.primary),
           if (mail.pinned) const SizedBox(width: 3),
           Expanded(child: Text(mail.from,
               style: TextStyle(fontWeight: mail.read ? FontWeight.normal : FontWeight.bold),
@@ -2257,7 +2469,7 @@ class _SlidableMailBodyState extends State<SlidableMailBody>
                   widget.onSlideReply();
                 }),
                 Row(mainAxisSize: MainAxisSize.min, children: [
-                  _action(Icons.push_pin, widget.mail.pinned ? tr('取消置顶') : tr('置顶'), gBlue, 74, () {
+                  _action(Icons.push_pin, widget.mail.pinned ? tr('取消置顶') : tr('置顶'), Theme.of(context).colorScheme.primary, 74, () {
                     widget.onTogglePin(); _animateTo(0);
                   }),
                   _action(Icons.star, widget.mail.flagged ? tr('取消红标') : tr('红标'), gYellow, 74, () {
@@ -2334,7 +2546,7 @@ class DetailScreen extends StatelessWidget {
         title:  Text(tr('邮件详情')),
         actions: [
           IconButton(icon: Icon(mail.pinned ? Icons.push_pin : Icons.push_pin_outlined),
-              color: mail.pinned ? gBlue : null, tooltip: mail.pinned ? tr('取消置顶') : tr('置顶'),
+              color: mail.pinned ? Theme.of(context).colorScheme.primary : null, tooltip: mail.pinned ? tr('取消置顶') : tr('置顶'),
               onPressed: () { store.togglePin(mail); done(); }),
           IconButton(icon: Icon(mail.flagged ? Icons.star : Icons.star_border),
               color: mail.flagged ? gYellow : null, tooltip: mail.flagged ? tr('取消标红') : tr('标红'),
@@ -2564,6 +2776,18 @@ class _ComposeScreenState extends State<ComposeScreen> {
     );
   }
 
+  /// 全屏编辑正文：收起发件人/收件人/主题等字段，正文占满整屏，写完返回把内容写回。
+  Future<void> _editFullScreen() async {
+    FocusScope.of(context).unfocus();
+    final result = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => FullScreenEditor(
+        title: tr('编辑正文'), initialText: _body.text, hint: tr('正文……'),
+      )),
+    );
+    if (result != null) _body.text = result;
+  }
+
   /// 发送：一律通过所选账号的 SMTP 服务器真实投递。
   Future<void> _send() async {
     if (_to.text.trim().isEmpty) {
@@ -2635,6 +2859,11 @@ class _ComposeScreenState extends State<ComposeScreen> {
                   hintText: tr('正文……'),
                   alignLabelWithHint: true,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.fullscreen),
+                    tooltip: tr('全屏编辑'),
+                    onPressed: _editFullScreen,
+                  ),
                 ))),
             if (_attachments.isNotEmpty) ...[
               const SizedBox(height: 10),
@@ -2670,6 +2899,74 @@ class _ComposeScreenState extends State<ComposeScreen> {
   }
 }
 
+/// 全屏文本编辑页：正文占满整屏（输入法弹出时自动避让），返回时把当前文字带回上一页。
+class FullScreenEditor extends StatefulWidget {
+  final String title;
+  final String initialText;
+  final String hint;
+
+  const FullScreenEditor({Key? key, required this.title, required this.initialText, required this.hint})
+      : super(key: key);
+
+  @override
+  State<FullScreenEditor> createState() => _FullScreenEditorState();
+}
+
+class _FullScreenEditorState extends State<FullScreenEditor> {
+  late final TextEditingController _controller = TextEditingController(text: widget.initialText);
+
+  @override
+  void initState() {
+    super.initState();
+    // 打开后光标直接落到文末，键盘弹出即可接着写
+    _controller.selection = TextSelection.collapsed(offset: _controller.text.length);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _done() => Navigator.pop(context, _controller.text);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return WillPopScope(
+      // 返回键也把已编辑的文字带回，不会丢内容
+      onWillPop: () async { Navigator.pop(context, _controller.text); return false; },
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(widget.title),
+          actions: [
+            TextButton(onPressed: _done, child: Text(tr('完成'))),
+          ],
+        ),
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: TextField(
+              controller: _controller,
+              autofocus: true,
+              maxLines: null,
+              expands: true,
+              textAlignVertical: TextAlignVertical.top,
+              keyboardType: TextInputType.multiline,
+              style: TextStyle(fontSize: 16, height: 1.6, color: theme.colorScheme.onSurface),
+              decoration: InputDecoration(
+                hintText: widget.hint,
+                border: InputBorder.none,
+                filled: false,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 // ---------------- 设置界面 ----------------
 
 /// 版本比较：把 "2.0.3" 这类版本号拆成数字逐段比较，忽略前导 v。
@@ -2686,30 +2983,42 @@ int _compareVersion(String a, String b) {
   return 0;
 }
 
-/// 从 GitHub Releases API 获取最新版本号与下载页地址。
-/// 无网络、仓库未创建或尚未发布 release 时返回 null，由调用方给出友好提示。
-Future<Map<String, String>?> _fetchLatestRelease() async {
+/// 版本检测源：直接读取 GitHub 仓库的 pubspec.yaml（随源码提交、必定存在）。
+/// 走 jsdelivr CDN 镜像（国内可访问），单一数据源 + 5 秒短超时，
+/// 检查更新一次请求即可返回，不再串行探测 api.github.com 造成长时间等待。
+const String _versionSourceUrl =
+    'https://cdn.jsdelivr.net/gh/MRJOAK2007/Amail@main/pubspec.yaml';
+
+/// 通用 HTTP GET，返回响应体；非 200 或任何异常返回 null。
+/// 超时 5 秒：网络不佳时也能快速给出结果，避免卡住界面。
+Future<String?> _httpGetString(String url) async {
   final client = HttpClient();
-  client.connectionTimeout = const Duration(seconds: 12);
+  client.connectionTimeout = const Duration(seconds: 5);
   try {
-    final uri = Uri.parse(_releasesApi);
-    final req = await client.getUrl(uri).timeout(const Duration(seconds: 12));
-    req.headers
-      ..set('Accept', 'application/vnd.github+json')
-      ..set('User-Agent', 'Amail-App');
-    final resp = await req.close().timeout(const Duration(seconds: 12));
-    final body = await utf8.decodeStream(resp).timeout(const Duration(seconds: 12));
+    final req = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 5));
+    final resp = await req.close().timeout(const Duration(seconds: 5));
     if (resp.statusCode != 200) return null;
-    final data = jsonDecode(body) as Map<String, dynamic>;
-    final tag = (data['tag_name'] ?? '').toString();
-    final url = (data['html_url'] ?? githubUrl).toString();
-    if (tag.isEmpty) return null;
-    return {'version': tag, 'url': url};
+    return await utf8.decodeStream(resp).timeout(const Duration(seconds: 5));
   } catch (_) {
     return null;
   } finally {
     client.close();
   }
+}
+
+/// 从 GitHub 仓库的 pubspec.yaml 读取版本号（形如 version: 1.0.3+1）。
+/// 只用一次请求，快速拿到仓库版本与本地对比；失败返回 null，由调用方给出友好提示。
+Future<Map<String, String>?> _fetchLatestRelease() async {
+  final body = await _httpGetString(_versionSourceUrl);
+  if (body != null) {
+    final m = RegExp(r'^\s*version:\s*([0-9]+(?:\.[0-9]+)*)')
+        .firstMatch(body);
+    final tag = m?.group(1) ?? '';
+    if (tag.isNotEmpty) {
+      return {'version': tag, 'url': githubUrl};
+    }
+  }
+  return null;
 }
 
 /// 点击「检查更新」：查询最新版本并弹窗反馈。
@@ -2721,12 +3030,30 @@ Future<void> checkForUpdate(BuildContext context) async {
   final latest = await _fetchLatestRelease();
 
   if (latest == null) {
+    // 网络受限时不再只弹一句「检查网络」，而是给出当前版本并提供手动查看入口。
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title:  Text(tr('检查更新')),
-        content:  Text(tr('暂时无法获取版本信息，请检查网络后重试。\n\n如果仓库还没有发布版本，请稍后再试。')),
-        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child:  Text(tr('确定')))],
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(trf('当前版本：v{0}', [appVersion])),
+            const SizedBox(height: 8),
+            Text(tr('暂时无法连接版本服务器。你可前往 GitHub 仓库查看最新版本。')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child:  Text(tr('取消'))),
+          TextButton(
+            onPressed: () async {
+              try { await launchUrl(Uri.parse(githubUrl), mode: LaunchMode.externalApplication); } catch (_) {}
+              Navigator.pop(ctx);
+            },
+            child:  Text(tr('前往仓库')),
+          ),
+        ],
       ),
     );
     return;
@@ -2769,6 +3096,908 @@ Future<void> checkForUpdate(BuildContext context) async {
   );
 }
 
+// ---------------- 主题设置 ----------------
+
+/// 主题设置页：从设置页进入，内容为 [ThemeSettingsBody]。
+class ThemeSettingsScreen extends StatelessWidget {
+  final SharedPreferences prefs;
+  final ValueNotifier<ThemeMode> themeNotifier;
+
+  const ThemeSettingsScreen({Key? key, required this.prefs, required this.themeNotifier})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(tr('主题设置'))),
+      body: ListView(
+        padding: const EdgeInsets.only(top: 8, bottom: 32),
+        children: [ThemeSettingsBody(prefs: prefs, themeNotifier: themeNotifier)],
+      ),
+    );
+  }
+}
+
+/// 主题设置内容区块：Material You 风格，参考 root 管理器主题页。
+/// 顶部手机实时预览；主题模式（跟随系统/浅色/深色/纯黑）、主题色（预置色 + 调色板自定义）
+/// 与色彩风格（经典/中性/鲜艳/活泼/黑白）均真实生效并持久化。配色由 theme_engine.dart 生成。
+class ThemeSettingsBody extends StatelessWidget {
+  final SharedPreferences prefs;
+  final ValueNotifier<ThemeMode> themeNotifier;
+
+  const ThemeSettingsBody({
+    Key? key,
+    required this.prefs,
+    required this.themeNotifier,
+  }) : super(key: key);
+
+  void _setMode(ThemeMode mode) {
+    themeNotifier.value = mode;
+    _saveThemeMode(prefs, mode);
+  }
+
+  void _setSeed(Color color) {
+    seedColorNotifier.value = color;
+    prefs.setInt(_kSeedColor, color.value);
+  }
+
+  void _setAmoled(bool value) {
+    amoledNotifier.value = value;
+    prefs.setBool(_kAmoled, value);
+  }
+
+  void _setColorStyle(AmailColorStyle style) {
+    colorStyleNotifier.value = style;
+    prefs.setString(kColorStylePref, style.name);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 手机实时预览：用当前配色模拟 App 首页，所见即所得。
+          const _PhonePreview(),
+          const SizedBox(height: 8),
+          // 预览说明：圆点为当前主色，后缀为当前色彩风格名。
+          ValueListenableBuilder<AmailColorStyle>(
+            valueListenable: colorStyleNotifier,
+            builder: (context, style, _) => Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: scheme.primary),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  trf('预览 · {0}', [colorStyleLabel(style)]),
+                  style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // 颜色：主题模式 + 主题色
+          _SectionCard(
+            icon: Icons.palette_outlined,
+            title: tr('颜色'),
+            subtitle: tr('主题模式、强调色与配色'),
+            children: [
+              // 模式切换：跟随系统 / 浅色 / 深色 / 纯黑，四选一。
+              ValueListenableBuilder<ThemeMode>(
+                valueListenable: themeNotifier,
+                builder: (context, mode, _) {
+                  return ValueListenableBuilder<bool>(
+                    valueListenable: amoledNotifier,
+                    builder: (context, amoled, _) {
+                      final items = <_ModeItem>[
+                        _ModeItem(ThemeMode.system, Icons.brightness_auto, tr('跟随系统')),
+                        _ModeItem(ThemeMode.light, Icons.light_mode, tr('浅色')),
+                        _ModeItem(ThemeMode.dark, Icons.dark_mode, tr('深色')),
+                        _ModeItem(null, Icons.contrast, tr('纯黑')),
+                      ];
+                      return Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceVariant.withOpacity(0.5),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          children: [
+                            for (final item in items)
+                              Expanded(
+                                child: _modeButton(item, mode, amoled, scheme),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+              const SizedBox(height: 22),
+
+              // 主题色：每个色块用当前色彩风格实时生成，上半为容器色、下半为主色。
+              // 预置色之外还有「自定义」色块，点开调色板可任选颜色。
+              Text(tr('主题色'), style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant)),
+              const SizedBox(height: 12),
+              ValueListenableBuilder<Color>(
+                valueListenable: seedColorNotifier,
+                builder: (context, seed, _) {
+                  final isPreset = kThemeSeedColors.any((c) => c.value == seed.value);
+                  return ValueListenableBuilder<AmailColorStyle>(
+                    valueListenable: colorStyleNotifier,
+                    builder: (context, style, _) => Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        for (final color in kThemeSeedColors)
+                          _colorSwatch(color, seed, style, scheme),
+                        // 当前选中的是自定义颜色时，自定义色块显示该颜色并处于选中态
+                        _customSwatch(
+                          isPreset ? null : seed,
+                          style,
+                          scheme,
+                          onPick: () => _pickCustomColor(context, seed),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // 色彩风格：决定种子色如何展开为整套配色
+          _SectionCard(
+            icon: Icons.auto_awesome_outlined,
+            title: tr('色彩风格'),
+            subtitle: tr('决定主题色如何展开为整套配色'),
+            children: [
+              ValueListenableBuilder<AmailColorStyle>(
+                valueListenable: colorStyleNotifier,
+                builder: (context, style, _) => Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final s in AmailColorStyle.values)
+                      ChoiceChip(
+                        label: Text(colorStyleLabel(s)),
+                        selected: s == style,
+                        avatar: s == style
+                            ? Icon(Icons.check, size: 16, color: scheme.onSecondaryContainer)
+                            : null,
+                        backgroundColor: scheme.surfaceVariant.withOpacity(0.5),
+                        selectedColor: scheme.secondaryContainer,
+                        labelStyle: TextStyle(
+                          color: s == style ? scheme.onSecondaryContainer : scheme.onSurfaceVariant,
+                        ),
+                        onSelected: (_) => _setColorStyle(s),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          Card(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline, color: scheme.primary),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      tr('主题色会根据所选颜色自动生成整套配色，改变后立即应用到整个应用。'),
+                      style: TextStyle(fontSize: 13, color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _modeButton(_ModeItem item, ThemeMode mode, bool amoled, ColorScheme scheme) {
+    final selected = item.mode == null
+        ? (mode == ThemeMode.dark && amoled)
+        : (mode == item.mode && !(item.mode == ThemeMode.dark && amoled));
+    return InkWell(
+      onTap: () {
+        if (item.mode == null) {
+          _setMode(ThemeMode.dark);
+          _setAmoled(true);
+        } else {
+          _setMode(item.mode!);
+          _setAmoled(false);
+        }
+      },
+      borderRadius: BorderRadius.circular(14),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        margin: const EdgeInsets.symmetric(horizontal: 2),
+        decoration: BoxDecoration(
+          color: selected ? scheme.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(item.icon, size: 22,
+                color: selected ? scheme.onPrimary : scheme.onSurfaceVariant),
+            const SizedBox(height: 6),
+            // 英文等长文案（如 Follow system）在窄屏或大字体下自动缩小，不换行撑高按钮
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(item.label, maxLines: 1, style: TextStyle(
+                fontSize: 11,
+                color: selected ? scheme.onPrimary : scheme.onSurfaceVariant,
+              )),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 主题色色块：用该种子色按当前色彩风格生成浅色配色，上半显示容器色、下半显示主色，
+  /// 这样切换色彩风格时色块会同步变化。选中时显示外圈与对勾。
+  Widget _colorSwatch(Color color, Color seed, AmailColorStyle style, ColorScheme scheme) {
+    final selected = color.value == seed.value;
+    final preview = buildColorScheme(color, Brightness.light, style);
+    return GestureDetector(
+      onTap: () => _setSeed(color),
+      child: Container(
+        width: 60,
+        height: 60,
+        padding: const EdgeInsets.all(4),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: selected ? scheme.primary : Colors.transparent,
+            width: 2,
+          ),
+        ),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(13),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [preview.primaryContainer, preview.primary],
+            ),
+          ),
+          alignment: Alignment.center,
+          child: selected
+              ? Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: scheme.surface),
+                  child: Icon(Icons.check, size: 16, color: scheme.primary),
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  /// 打开调色板自定义主题色；确定后立即应用。
+  Future<void> _pickCustomColor(BuildContext context, Color current) async {
+    final picked = await showModalBottomSheet<Color>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => ColorPickerSheet(initialColor: current),
+    );
+    if (picked != null) _setSeed(picked);
+  }
+
+  /// 「自定义」色块：未自定义时显示彩虹渐变 + 调色盘图标；
+  /// 已选中自定义颜色时显示该颜色（按当前色彩风格生成）并带选中态。
+  Widget _customSwatch(Color? custom, AmailColorStyle style, ColorScheme scheme,
+      {required VoidCallback onPick}) {
+    final selected = custom != null;
+    final preview = custom == null ? null : buildColorScheme(custom, Brightness.light, style);
+    return Tooltip(
+      message: tr('自定义颜色'),
+      child: GestureDetector(
+        onTap: onPick,
+        child: Container(
+          width: 60,
+          height: 60,
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: selected ? scheme.primary : scheme.outline.withOpacity(0.5),
+              width: 2,
+            ),
+          ),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(13),
+              gradient: preview == null
+                  ? const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color(0xFFE53935), Color(0xFFFB8C00), Color(0xFFFDD835),
+                        Color(0xFF43A047), Color(0xFF1E88E5), Color(0xFF8E24AA),
+                      ],
+                    )
+                  : LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [preview.primaryContainer, preview.primary],
+                    ),
+            ),
+            alignment: Alignment.center,
+            child: selected
+                ? Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: scheme.surface),
+                    child: Icon(Icons.check, size: 16, color: scheme.primary),
+                  )
+                : Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: scheme.surface),
+                    child: Icon(Icons.colorize, size: 14, color: scheme.primary),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 调色板：在饱和度/明度面板上拖动选色，再拖动色相条改变色相；
+/// 也可以直接输入十六进制颜色值。点「确定」返回所选颜色。
+class ColorPickerSheet extends StatefulWidget {
+  final Color initialColor;
+
+  const ColorPickerSheet({Key? key, required this.initialColor}) : super(key: key);
+
+  @override
+  State<ColorPickerSheet> createState() => _ColorPickerSheetState();
+}
+
+class _ColorPickerSheetState extends State<ColorPickerSheet> {
+  late HSVColor _hsv = HSVColor.fromColor(widget.initialColor);
+  late final TextEditingController _hexController =
+      TextEditingController(text: '#${colorToHex(widget.initialColor)}');
+  String? _hexError;
+
+  Color get _color => _hsv.toColor();
+
+  /// 当前颜色对应的色相色（饱和度与明度拉满），用于面板与色相条渐变。
+  Color get _hueColor => HSVColor.fromAHSV(1, _hsv.hue, 1, 1).toColor();
+
+  void _setHsv(HSVColor hsv) {
+    setState(() {
+      _hsv = hsv;
+      _hexController.text = '#${colorToHex(_color)}';
+      _hexError = null;
+    });
+  }
+
+  void _applyHex() {
+    final c = parseHexColor(_hexController.text);
+    if (c == null) {
+      setState(() => _hexError = tr('请输入 6 位十六进制颜色值'));
+      return;
+    }
+    // 输入的是显示用的 sRGB；转 HSV 后保留色相，饱和度/明度按输入值
+    setState(() {
+      _hsv = HSVColor.fromColor(c);
+      _hexError = null;
+    });
+  }
+
+  @override
+  void dispose() {
+    _hexController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      // 键盘弹出时整体上移，输入框不被遮挡
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 32,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: scheme.onSurfaceVariant.withOpacity(0.4),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(tr('自定义颜色'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 16),
+            // 饱和度 / 明度面板：横向白→色相色，纵向透明→黑
+            _ColorPad(
+              hueColor: _hueColor,
+              hsv: _hsv,
+              onChanged: _setHsv,
+            ),
+            const SizedBox(height: 16),
+            // 色相条
+            _HueSlider(
+              hue: _hsv.hue,
+              onChanged: (h) => _setHsv(_hsv.withHue(h)),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                // 当前颜色预览
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: _color,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: scheme.outline.withOpacity(0.5)),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: _hexController,
+                    onChanged: (_) => setState(() => _hexError = null),
+                    onSubmitted: (_) => _applyHex(),
+                    style: const TextStyle(fontSize: 14, fontFeatures: [FontFeature.tabularFigures()]),
+                    decoration: InputDecoration(
+                      labelText: tr('十六进制颜色值'),
+                      errorText: _hexError,
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.check_circle_outline),
+                  tooltip: tr('确定'),
+                  onPressed: _applyHex,
+                ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: Text(tr('取消')),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.pop(context, _color),
+                    child: Text(tr('确定')),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 饱和度/明度选色面板：横向从白到色相色，纵向从透明到黑。
+class _ColorPad extends StatelessWidget {
+  final Color hueColor;
+  final HSVColor hsv;
+  final ValueChanged<HSVColor> onChanged;
+
+  const _ColorPad({
+    required this.hueColor,
+    required this.hsv,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final w = constraints.maxWidth;
+      // 面板高度随宽度变化，但限制上限，避免横屏/大屏时撑出屏幕
+      final h = (w * 0.7).clamp(0.0, 260.0).toDouble();
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanDown: (d) => _handle(d.localPosition, w, h),
+        onPanUpdate: (d) => _handle(d.localPosition, w, h),
+        child: Container(
+          height: h,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            gradient: LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [Colors.white, hueColor],
+            ),
+          ),
+          // 第二层纵向渐变用 Stack 叠加，避免只能画一层
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(16),
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.transparent, Colors.black],
+                  ),
+                ),
+              ),
+              // 选中的颜色指示点
+              Positioned(
+                left: (hsv.saturation * w - 8).clamp(0.0, w - 16).toDouble(),
+                top: ((1 - hsv.value) * h - 8).clamp(0.0, h - 16).toDouble(),
+                child: Container(
+                  width: 16,
+                  height: 16,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: hsv.toColor(),
+                    border: Border.all(color: Colors.white, width: 3),
+                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+
+  void _handle(Offset local, double w, double h) {
+    final s = (local.dx / w).clamp(0.0, 1.0);
+    final v = (1 - local.dy / h).clamp(0.0, 1.0);
+    onChanged(HSVColor.fromAHSV(1, hsv.hue, s, v));
+  }
+}
+
+/// 色相条：横向彩虹渐变，拖动改变色相。
+class _HueSlider extends StatelessWidget {
+  final double hue;
+  final ValueChanged<double> onChanged;
+
+  const _HueSlider({required this.hue, required this.onChanged});
+
+  static const List<Color> _rainbow = [
+    Color(0xFFFF0000), Color(0xFFFFFF00), Color(0xFF00FF00),
+    Color(0xFF00FFFF), Color(0xFF0000FF), Color(0xFFFF00FF), Color(0xFFFF0000),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final w = constraints.maxWidth;
+      const thickness = 28.0;
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onPanDown: (d) => _handle(d.localPosition, w),
+        onPanUpdate: (d) => _handle(d.localPosition, w),
+        child: SizedBox(
+          height: thickness,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Container(
+                height: thickness - 8,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular((thickness - 8) / 2),
+                  gradient: LinearGradient(colors: _rainbow),
+                ),
+              ),
+              Positioned(
+                left: (hue / 360 * w - thickness / 2).clamp(0.0, w - thickness).toDouble(),
+                child: Container(
+                  width: thickness,
+                  height: thickness,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: HSVColor.fromAHSV(1, hue, 1, 1).toColor(),
+                    border: Border.all(color: Colors.white, width: 3),
+                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 4)],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    });
+  }
+
+  void _handle(Offset local, double w) {
+    onChanged((local.dx / w * 360).clamp(0.0, 360.0));
+  }
+}
+
+class _ModeItem {
+  final ThemeMode? mode; // null 表示纯黑（dark + amoled）
+  final IconData icon;
+  final String label;
+  const _ModeItem(this.mode, this.icon, this.label);
+}
+
+/// 主题页的分组卡片：圆角方底图标 + 标题/副标题 + 自定义内容。
+class _SectionCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final List<Widget> children;
+
+  const _SectionCard({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.children,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: scheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, size: 20, color: scheme.onPrimaryContainer),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 2),
+                      Text(subtitle, style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            ...children,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 手机实时预览：按当前主题配色模拟 Amail 首页（标题栏、搜索框、文件夹、底部导航）。
+class _PhonePreview extends StatelessWidget {
+  const _PhonePreview();
+
+  Widget _folderRow(ColorScheme scheme, IconData icon, String label, int count) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: scheme.primaryContainer,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(icon, size: 15, color: scheme.onPrimaryContainer),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: scheme.onSurface))),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+            decoration: BoxDecoration(
+              color: scheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text('$count', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: scheme.onSecondaryContainer)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _navIcon(ColorScheme scheme, IconData icon, {bool selected = false}) {
+    if (selected) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: scheme.primaryContainer,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(icon, size: 14, color: scheme.primary),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Icon(icon, size: 14, color: scheme.onSurfaceVariant),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    // 预览图是固定尺寸的缩略图，不跟随系统字体放大，避免文字溢出
+    return MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaleFactor: 1.0),
+      child: Center(
+      child: Container(
+        width: 236,
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          // 手机外框：与页面背景拉开层次
+          color: isDark ? const Color(0xFF2E2E2E) : const Color(0xFFE3E6EA),
+          borderRadius: BorderRadius.circular(28),
+        ),
+        child: Container(
+          clipBehavior: Clip.antiAlias,
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+          decoration: BoxDecoration(
+            color: scheme.background,
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // 标题栏
+              Row(
+                children: [
+                  Text(appName, style: TextStyle(
+                    fontSize: 15, fontWeight: FontWeight.w600, color: scheme.onSurface)),
+                  const Spacer(),
+                  Icon(Icons.edit_outlined, size: 16, color: scheme.onSurfaceVariant),
+                ],
+              ),
+              const SizedBox(height: 8),
+              // 搜索框
+              Container(
+                height: 26,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceVariant.withOpacity(0.6),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.search, size: 13, color: scheme.onSurfaceVariant),
+                    const SizedBox(width: 5),
+                    Expanded(child: Text(tr('搜索邮件'), maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 10.5, color: scheme.onSurfaceVariant))),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+              // 常用文件夹
+              _folderRow(scheme, Icons.all_inbox, tr('全部收件箱'), 12),
+              _folderRow(scheme, Icons.mail_outline, tr('未读邮件'), 3),
+              _folderRow(scheme, Icons.star, tr('星标邮件'), 5),
+              const SizedBox(height: 4),
+              // 底部导航
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceVariant.withOpacity(0.6),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _navIcon(scheme, Icons.home, selected: true),
+                    _navIcon(scheme, Icons.inbox_outlined),
+                    _navIcon(scheme, Icons.send_outlined),
+                    _navIcon(scheme, Icons.settings_outlined),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      ),
+    );
+  }
+}
+
+/// 新邮件通知开关：申请权限、开启/关闭后台轮询。
+/// 独立 StatefulWidget，避免在 Stateless 的 SettingsScreen 里管理状态。
+class NotificationToggle extends StatefulWidget {
+  final SharedPreferences prefs;
+  const NotificationToggle({Key? key, required this.prefs}) : super(key: key);
+
+  @override
+  State<NotificationToggle> createState() => _NotificationToggleState();
+}
+
+class _NotificationToggleState extends State<NotificationToggle> {
+  late bool _enabled = widget.prefs.getBool(notify.kNotifyEnabledPref) ?? false;
+
+  Future<void> _onChanged(bool value) async {
+    if (value) {
+      // 先申请通知权限；被拒绝时引导去系统设置，仍允许开启开关让用户手动授权。
+      final granted = await notify.requestNotificationPermission();
+      if (!granted && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('需要通知权限才能显示新邮件提醒，请到系统设置中开启')),
+          action: SnackBarAction(
+            label: tr('去设置'),
+            onPressed: () => notify.openNotificationSettings(),
+          ),
+          duration: const Duration(seconds: 5),
+        ));
+      }
+    }
+    setState(() => _enabled = value);
+    await widget.prefs.setBool(notify.kNotifyEnabledPref, value);
+    try {
+      await notify.setBackgroundCheckEnabled(value);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListTile(
+      leading: CircleAvatar(
+        backgroundColor: theme.colorScheme.primary,
+        child: const Icon(Icons.notifications_none, color: Colors.white, size: 20),
+      ),
+      title: Text(tr('新邮件通知')),
+      subtitle: Text(tr('每 15 分钟检查一次，收到新邮件时提醒')),
+      trailing: Switch(value: _enabled, onChanged: _onChanged),
+    );
+  }
+}
+
 class SettingsScreen extends StatelessWidget {
   final MailStore store;
   final SharedPreferences prefs;
@@ -2783,11 +4012,6 @@ class SettingsScreen extends StatelessWidget {
     required this.onLogout,
   }) : super(key: key);
 
-  void _setTheme(ThemeMode mode) {
-    themeNotifier.value = mode;
-    _saveThemeMode(prefs, mode);
-  }
-
   void _setLanguage(String language) {
     appLanguageNotifier.value = language;
     prefs.setString(kLanguagePref, language);
@@ -2801,6 +4025,11 @@ class SettingsScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 24),
         children: [
+          // 有真实账号时才能收信，才显示新邮件通知开关。
+          if (store.hasRealAccount) ...[
+            NotificationToggle(prefs: prefs),
+            const Divider(height: 8),
+          ],
            Padding(
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text(tr('账号'), style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
@@ -2839,41 +4068,7 @@ class SettingsScreen extends StatelessWidget {
           const Divider(height: 32),
 
            Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(tr('外观'), style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
-          ),
-          ValueListenableBuilder<ThemeMode>(
-            valueListenable: themeNotifier,
-            builder: (context, mode, _) => Column(
-              children: [
-                RadioListTile<ThemeMode>(
-                  title:  Text(tr('跟随系统')),
-                  secondary: const Icon(Icons.brightness_auto),
-                  value: ThemeMode.system,
-                  groupValue: mode,
-                  onChanged: (m) { if (m != null) _setTheme(m); },
-                ),
-                RadioListTile<ThemeMode>(
-                  title:  Text(tr('浅色模式')),
-                  secondary: const Icon(Icons.light_mode),
-                  value: ThemeMode.light,
-                  groupValue: mode,
-                  onChanged: (m) { if (m != null) _setTheme(m); },
-                ),
-                RadioListTile<ThemeMode>(
-                  title:  Text(tr('暗夜模式')),
-                  secondary: const Icon(Icons.dark_mode),
-                  value: ThemeMode.dark,
-                  groupValue: mode,
-                  onChanged: (m) { if (m != null) _setTheme(m); },
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 32),
-
-           Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
             child: Text(tr('语言'), style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
           ),
           ValueListenableBuilder<String>(
@@ -2900,12 +4095,17 @@ class SettingsScreen extends StatelessWidget {
           ListTile(
             leading: CircleAvatar(
               backgroundColor: theme.colorScheme.primary,
-              child: const Icon(Icons.system_update, color: Colors.white, size: 20),
+              child: const Icon(Icons.palette_outlined, color: Colors.white, size: 20),
             ),
-            title:  Text(tr('检查更新')),
-            subtitle: Text(trf('当前版本 v{0}', [appVersion])),
+            title: Text(tr('主题设置')),
+            subtitle: Text(tr('主题模式、强调色与配色')),
             trailing: const Icon(Icons.chevron_right),
-            onTap: () => checkForUpdate(context),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => ThemeSettingsScreen(
+                prefs: prefs, themeNotifier: themeNotifier,
+              )),
+            ),
           ),
           ListTile(
             leading: CircleAvatar(
@@ -2981,7 +4181,20 @@ class AboutScreen extends StatelessWidget {
           const SizedBox(height: 8),
            Text(tr('一个 App，收下所有邮箱。支持收件、发件、标红、滑动操作与 AI 来源分析。'),
               textAlign: TextAlign.center, style: TextStyle(fontSize: 14, height: 1.6)),
-          const SizedBox(height: 32),
+          const SizedBox(height: 24),
+          Card(
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: theme.colorScheme.primary,
+                child: const Icon(Icons.system_update, color: Colors.white, size: 20),
+              ),
+              title:  Text(tr('检查更新')),
+              subtitle:  Text(trf('当前版本 v{0}', [appVersion])),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => checkForUpdate(context),
+            ),
+          ),
+          const SizedBox(height: 16),
           Card(
             child: ListTile(
               leading: ImageIcon(

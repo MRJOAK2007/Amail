@@ -248,4 +248,58 @@ void main() {
     expect(store.inbox.map((m) => m.id), containsAll(['1', '2']));
     await tester.pumpAndSettle();
   });
+
+  testWidgets('批量标红：多封大正文邮件一次设置完成，结果不遗漏', (tester) async {
+    // 每封带大正文，用来确保走的是批量 save（逐封 save 会明显卡顿）。
+    final bigBody = '正文' * 2000;
+    final mails = List.generate(40, (i) => Mail(
+      id: '${i + 1}',
+      accountEmail: 'a@qq.com',
+      from: '发件人$i',
+      fromAddr: 'x@qq.com',
+      subject: '邮件$i',
+      body: bigBody,
+      time: '10:00',
+      risk: const Risk(0, '正常', '可信来源'),
+    ));
+    final store = await _store(inbox: mails);
+    await tester.pumpWidget(_app(store, MailFolder.inbox, () {}));
+
+    await tester.tap(find.byTooltip(tr('多选')));
+    await tester.pump();
+    await tester.tap(find.byTooltip(tr('全选')));
+    await tester.pump();
+    await tester.tap(find.byTooltip(tr('标红')));
+    await tester.pumpAndSettle();
+
+    expect(store.inbox.where((m) => m.flagged).length, 40,
+        reason: '批量标红后所有选中邮件都应标红，且不遗漏');
+  });
+
+  testWidgets('星标文件夹多封批量取消标红：全部取消且不卡顿', (tester) async {
+    final bigBody = '正文' * 2000;
+    final mails = List.generate(20, (i) => Mail(
+      id: '${i + 1}',
+      accountEmail: 'a@qq.com',
+      from: '发件人$i',
+      fromAddr: 'x@qq.com',
+      subject: '星标$i',
+      body: bigBody,
+      time: '10:00',
+      risk: const Risk(0, '正常', '可信来源'),
+      flagged: true,
+    ));
+    final store = await _store(inbox: mails);
+    await tester.pumpWidget(_app(store, MailFolder.starred, () {}));
+
+    await tester.tap(find.byTooltip(tr('多选')));
+    await tester.pump();
+    await tester.tap(find.byTooltip(tr('全选')));
+    await tester.pump();
+    await tester.tap(find.byTooltip(tr('取消标红')));
+    await tester.pumpAndSettle();
+
+    expect(store.inbox.any((m) => m.flagged), false,
+        reason: '批量取消标红后不应再有标红邮件');
+  });
 }

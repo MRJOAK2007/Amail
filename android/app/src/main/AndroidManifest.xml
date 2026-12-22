@@ -3,6 +3,10 @@
     <!-- 真实邮箱内核：IMAP/SMTP 需要网络访问 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 新邮件通知：Android 13+ 运行时权限 + 通知常驻 + 后台定时唤醒 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Android 11+ 必须声明才能把邮件里的网页链接交给浏览器打开 -->
     <queries>
         <intent>
