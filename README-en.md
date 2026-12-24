@@ -27,7 +27,7 @@ Amail is an open-source, privacy-first Android email client that connects direct
 
 ## Download & Install
 
-Download the latest available APK: [Amail-v1.0.4-beta2.apk](https://github.com/MRJOAK2007/Amail/releases/download/v1.0.4-beta2/Amail-v1.0.4-beta2.apk) (prerelease, 24.29 MB) — see all builds on [Releases](https://github.com/MRJOAK2007/Amail/releases).
+Download the latest available APK: [Amail-v1.0.4-beta2.apk](https://github.com/MRJOAK2007/Amail/releases/download/v1.0.4-beta2/Amail-v1.0.4-beta2.apk) (prerelease, 24.29 MB) — see all builds on [Releases](https://github.com/MRJOAK2007/Amail/releases). Note: starting with this build the package ID changed to `com.mrjoak.amail`, so you must uninstall the previous version before installing and sign in again.
 
 Install on Android 4.4+ (API 19). This is a direct upgrade — your accounts and cached emails remain intact.
 
