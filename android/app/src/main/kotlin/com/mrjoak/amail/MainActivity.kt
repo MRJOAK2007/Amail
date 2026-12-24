@@ -1,4 +1,4 @@
-package com.example.unified_mail
+package com.mrjoak.amail
 
 import android.Manifest
 import android.content.Intent
