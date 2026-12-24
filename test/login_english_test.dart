@@ -31,18 +31,30 @@ void main() {
   testWidgets('英文环境下添加邮箱页正常显示', (tester) async {
     await openLogin(tester);
     expect(find.text('Mail provider'), findsOneWidget);
-    expect(find.text('QQ Mail'), findsWidgets);
+    expect(find.text('Gmail'), findsWidgets);
+    expect(find.text('QQ Mail'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('英文环境下每个服务商都能选中且页面不崩溃', (tester) async {
+  testWidgets('英文环境下输入国内邮箱域名不崩溃且自动填好服务器', (tester) async {
+    await openLogin(tester, email: 'a@qq.com');
+    expect(tester.takeException(), isNull);
+    expect(find.text('Mail provider'), findsOneWidget);
+    await tester.tap(find.text('Advanced: Server settings'));
+    await tester.pumpAndSettle();
+    final fields = tester.widgetList<TextFormField>(find.byType(TextFormField)).toList();
+    expect(fields.any((f) => f.controller?.text == 'imap.qq.com'), isTrue,
+        reason: '英文界面隐藏国内服务商后仍应按识别结果预填 IMAP');
+  });
+
+  testWidgets('英文环境下每个可见服务商都能选中且页面不崩溃', (tester) async {
     // 把测试窗口调高，让下拉菜单里全部服务商都能直接构建并点到，不用滚动。
     tester.binding.window.physicalSizeTestValue = const Size(1200, 2600);
     tester.binding.window.devicePixelRatioTestValue = 1.0;
     addTearDown(tester.binding.window.clearPhysicalSizeTestValue);
     addTearDown(tester.binding.window.clearDevicePixelRatioTestValue);
 
-    for (final key in providerPresets.keys) {
+    for (final key in providerPresets.keys.where(isProviderVisible)) {
       await openLogin(tester);
       await tester.tap(find.byType(DropdownButtonFormField<String>));
       await tester.pumpAndSettle();

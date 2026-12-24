@@ -161,7 +161,7 @@ class MailService {
       );
       // 国内邮箱（163/126/yeah 等）要求客户端登录后上报 IMAP ID，
       // 否则会以 "Unsafe Login" 拒绝。enough_mail 支持登录后自动发送。
-      final clientId = Id(
+      const clientId = Id(
         name: 'Amail',
         version: '2.0.1',
         vendor: 'Amail',

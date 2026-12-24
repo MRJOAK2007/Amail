@@ -19,7 +19,7 @@ Future<String> saveAttachment(String fileName, List<int> bytes) async {
     final dot = fileName.lastIndexOf('.');
     final base = dot > 0 ? fileName.substring(0, dot) : fileName;
     final ext = dot > 0 ? fileName.substring(dot) : '';
-    target = '${folder.path}/${base}($i)$ext';
+    target = '${folder.path}/$base($i)$ext';
     file = File(target);
     i++;
   }

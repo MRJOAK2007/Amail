@@ -1,9 +1,9 @@
-🌐 [中文版](README.md) | [English](README.md#english) | [Changelog](CHANGELOG.md)
+🌐 [中文版](README.md) | [English](README.md#english) | [Releases](https://github.com/MRJOAK2007/Amail/releases)
 # Amail
 
 > 一个 App，收下所有邮箱。
 
-Amail 是一款基于 Flutter 的安卓多邮箱客户端，把多个邮箱账号整合到同一个收件箱里，专注收件、发件、标红与 AI 邮件来源分析。
+Amail 是一款基于 Flutter 的安卓多邮箱客户端，把多个邮箱账号整合到同一个收件箱里，专注收件、发件、星标与 AI 邮件来源分析。
 
 ## 功能特性
 
@@ -50,7 +50,7 @@ Amail 是一款基于 Flutter 的安卓多邮箱客户端，把多个邮箱账�
 
 ## 下载安装
 
-前往 [Releases](https://github.com/MRJOAK2007/Amail/releases/tag/v1.0.3-beta2) 下载最新的 `Amail-v1.0.3-beta2.apk`，在手机上安装即可（需允许安装未知来源应用）。安装包会覆盖旧版本，账号与邮件缓存会保留。
+前往 [Releases](https://github.com/MRJOAK2007/Amail/releases) 下载安装包，当前最新可下载版本为 [Amail-v1.0.4-beta2.apk](https://github.com/MRJOAK2007/Amail/releases/download/v1.0.4-beta2/Amail-v1.0.4-beta2.apk)（测试版，24.29 MB）。在手机上安装即可（需允许安装未知来源应用），安装包会覆盖旧版本，账号与邮件缓存会保留。
 
 > 要求 Android 4.4（API 19）及以上。
 
@@ -118,7 +118,7 @@ Amail is an open-source, privacy-first Android email client that connects direct
 
 ### Download & Install
 
-Download the latest APK: [Amail-v1.0.3-beta2.apk](https://github.com/MRJOAK2007/Amail/releases/download/v1.0.3-beta2/Amail-v1.0.3-beta2.apk) (24.29 MB)
+Download the latest available APK: [Amail-v1.0.4-beta2.apk](https://github.com/MRJOAK2007/Amail/releases/download/v1.0.4-beta2/Amail-v1.0.4-beta2.apk) (prerelease, 24.29 MB) — see all builds on [Releases](https://github.com/MRJOAK2007/Amail/releases).
 
 Install on Android 4.4+ (API 19). This is a direct upgrade — your accounts and cached emails remain intact.
 

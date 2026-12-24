@@ -33,7 +33,7 @@ Amail 是一款开源、本地化、无服务器的 Android 邮件客户端，�
 
 ## 下载安装
 
-前往 [Releases](https://github.com/MRJOAK2007/Amail/releases/tag/v1.0.3-beta2) 下载最新的 `Amail-v1.0.3-beta2.apk`，在手机上安装即可（需允许安装未知来源应用）。安装包会覆盖旧版本，账号与邮件缓存会保留。
+前往 [Releases](https://github.com/MRJOAK2007/Amail/releases) 下载安装包，当前最新可下载版本为 [Amail-v1.0.4-beta2.apk](https://github.com/MRJOAK2007/Amail/releases/download/v1.0.4-beta2/Amail-v1.0.4-beta2.apk)（测试版，24.29 MB）。在手机上安装即可（需允许安装未知来源应用），安装包会覆盖旧版本，账号与邮件缓存会保留。
 
 > 要求 Android 4.4（API 19）及以上。
 

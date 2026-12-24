@@ -76,7 +76,6 @@ void main() {
           }
         }
       }
-      final missing = used.where((k) => tr(k) == k).toList();
       appLanguageNotifier.value = 'en';
       final untranslated = used.where((k) => !k.contains(RegExp('[\u4e00-\u9fff]')) ? false : tr(k) == k).toList();
       expect(untranslated, isEmpty, reason: '缺少英文译文: $untranslated');

@@ -45,3 +45,10 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# 发布脚本产生的临时响应/备份文件
+*.bak
+asset-resp.json
+rel-body.json
+rel-resp.json
+release-publish-*.html

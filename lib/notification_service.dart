@@ -43,7 +43,7 @@ Future<void> initNotifications() async {
     const AndroidInitializationSettings androidInit =
         AndroidInitializationSettings('@mipmap/ic_launcher');
     await _notifications.initialize(
-      InitializationSettings(android: androidInit),
+      const InitializationSettings(android: androidInit),
       onSelectNotification: (payload) {
         // 点通知时由 App 打开逻辑处理（此处仅占位，保证回调被注册）。
       },
@@ -158,7 +158,7 @@ Future<int> checkNewMailsInBackground() async {
   // 初始化通知插件（后台 isolate 里需重新初始化）。
   const AndroidInitializationSettings androidInit =
       AndroidInitializationSettings('@mipmap/ic_launcher');
-  await _notifications.initialize(InitializationSettings(android: androidInit));
+  await _notifications.initialize(const InitializationSettings(android: androidInit));
 
   // 读取语言，决定通知渠道名与文案。
   final lang = prefs.getString(kLanguagePref) ?? 'system';

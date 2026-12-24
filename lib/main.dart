@@ -161,8 +161,6 @@ class AmailApp extends StatelessWidget {
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
-      // Flutter 3.0 的开关/单选/复选框默认取 primarySwatch 的蓝色，需显式跟随主题主色
-      toggleableActiveColor: scheme.primary,
       // 统一丝滑页面转场
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {
@@ -326,6 +324,13 @@ class Account {
         color: Color(m['color'] ?? gBlue.value),
       );
 }
+
+/// 仅在简体中文界面显示的服务商（英文界面隐藏）。
+const List<String> zhOnlyProviders = ['QQ 邮箱', '网易邮箱', '阿里云邮箱', '139 邮箱'];
+
+/// 当前语言下服务商是否出现在下拉列表中。
+bool isProviderVisible(String provider) =>
+    currentLanguageCode() == 'zh' || !zhOnlyProviders.contains(provider);
 
 /// 根据邮箱地址的域名识别服务商。
 String providerForEmail(String email) {
@@ -1062,7 +1067,7 @@ class MailStore {
   /// 星标同步到服务器（真实账号）。
   void toggleStarSync(Mail mail) {
     toggleStar(mail);
-    syncFlagToServer(mail);
+    syncStarToServer(mail);
   }
 
   /// 删除同步到服务器：真实账号移到服务器回收站（可恢复），不永久删除。
@@ -1156,7 +1161,8 @@ class _LoginScreenState extends State<LoginScreen> {
   final _smtpPort = TextEditingController(text: '465');
   /// 始终保存 presets 的中文键（与服务商识别、已存账号一致）；
   /// 显示时再用 tr() 翻译。不能存译文，否则英文环境下 presets 里查不到会导致空断言崩溃。
-  String _provider = 'QQ 邮箱';
+  /// 初始值也必须是当前语言下可见的项，否则 DropdownButtonFormField 会触发空断言。
+  String _provider = currentLanguageCode() == 'zh' ? 'QQ 邮箱' : 'Gmail';
   bool _obscure = true;
   bool _advanced = false;
   bool _busy = false;
@@ -1263,6 +1269,7 @@ class _LoginScreenState extends State<LoginScreen> {
       presets[provider] ?? presets['其他邮箱']!;
 
   void _selectProvider(String provider) {
+    if (!isProviderVisible(provider)) return;
     setState(() {
       _manualProvider = provider == '其他邮箱';
       // 选择"其他邮箱"时需要手动填服务器，自动展开高级设置
@@ -1276,9 +1283,11 @@ class _LoginScreenState extends State<LoginScreen> {
   void _onEmailChanged(String value) {
     if (_manualProvider || value.isEmpty) return;
     final detected = providerForEmail(value.trim());
-    if (detected != _provider) {
+    // 英文界面隐藏了国内服务商：下拉值回退到「其他邮箱」，但仍按识别出的预设填服务器。
+    final visible = isProviderVisible(detected) ? detected : '其他邮箱';
+    if (visible != _provider || detected != _provider) {
       setState(() {
-        _provider = detected;
+        _provider = visible;
         // 用户已展开高级设置自行填写服务器时，只切换服务商名称，不覆盖其填写内容
         if (!_advanced) _applyPreset(detected, email: value.trim());
       });
@@ -1419,9 +1428,9 @@ class _LoginScreenState extends State<LoginScreen> {
                   DropdownButtonFormField<String>(
                     value: _provider,
                     decoration:  InputDecoration(
-                        labelText: tr('邮箱服务商'), prefixIcon: Icon(Icons.mail_outline)),
+                        labelText: tr('邮箱服务商'), prefixIcon: const Icon(Icons.mail_outline)),
                     isExpanded: true,
-                    items: presets.keys.where((k) => currentLanguageCode() == 'zh' || !['QQ 邮箱', '网易邮箱', '阿里云邮箱', '139 邮箱'].contains(k)).map((k) => DropdownMenuItem<String>(
+                    items: presets.keys.where(isProviderVisible).map((k) => DropdownMenuItem<String>(
                       value: k,
                       child: Row(children: [
                         providerAvatar(k, size: 22),
@@ -1452,7 +1461,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     controller: _email,
                     keyboardType: TextInputType.emailAddress,
                     decoration:  InputDecoration(
-                        labelText: tr('邮箱地址'), prefixIcon: Icon(Icons.alternate_email)),
+                        labelText: tr('邮箱地址'), prefixIcon: const Icon(Icons.alternate_email)),
                     validator: (v) => (v == null || !v.contains('@')) ? tr('请输入有效的邮箱地址') : null,
                     onChanged: _onEmailChanged,
                   ),
@@ -1499,8 +1508,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     onPressed: _busy ? null : _submit,
                     style: ElevatedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(vertical: 14),
-                      primary: theme.colorScheme.primary,
-                      onPrimary: theme.colorScheme.onPrimary,
+                      backgroundColor: theme.colorScheme.primary,
+                      foregroundColor: theme.colorScheme.onPrimary,
                     ),
                     child: _busy
                         ? const SizedBox(height: 20, width: 20,
@@ -1669,10 +1678,10 @@ class _MailHomeState extends State<MailHome> with WidgetsBindingObserver {
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations:  [
-          NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: tr('主页')),
-          NavigationDestination(icon: Icon(Icons.inbox_outlined), selectedIcon: Icon(Icons.inbox), label: tr('总收件箱')),
-          NavigationDestination(icon: Icon(Icons.send_outlined), selectedIcon: Icon(Icons.send), label: tr('已发送')),
-          NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: tr('设置')),
+          NavigationDestination(icon: const Icon(Icons.home_outlined), selectedIcon: const Icon(Icons.home), label: tr('主页')),
+          NavigationDestination(icon: const Icon(Icons.inbox_outlined), selectedIcon: const Icon(Icons.inbox), label: tr('总收件箱')),
+          NavigationDestination(icon: const Icon(Icons.send_outlined), selectedIcon: const Icon(Icons.send), label: tr('已发送')),
+          NavigationDestination(icon: const Icon(Icons.settings_outlined), selectedIcon: const Icon(Icons.settings), label: tr('设置')),
         ],
       ),
     );
@@ -1774,8 +1783,8 @@ class HomeScreen extends StatelessWidget {
             ),
           ),
            Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(tr('常用文件夹'), style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: Text(tr('常用文件夹'), style: const TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
           ),
           _folderTile(context, icon: Icons.all_inbox, color: cs.primary, label: tr('全部收件箱'),
               count: totalInbox, onTap: () => _openFolder(context, MailFolder.inbox)),
@@ -1789,8 +1798,8 @@ class HomeScreen extends StatelessWidget {
               count: store.trash.length, onTap: () => _openFolder(context, MailFolder.trash)),
 
            Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(tr('我的邮箱'), style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: Text(tr('我的邮箱'), style: const TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
           ),
           ...store.accounts.map((a) => ListTile(
                 leading: providerAvatar(a.email, size: 32, fallback: a.color),
@@ -2221,10 +2230,10 @@ class _MailListScreenState extends State<MailListScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Row(children:  [
-              Icon(Icons.swipe, size: 14, color: Colors.grey),
-              SizedBox(width: 4),
+              const Icon(Icons.swipe, size: 14, color: Colors.grey),
+              const SizedBox(width: 4),
               Text(tr('左滑：置顶 / 星标 / 删除    右滑：回信'),
-                  style: TextStyle(fontSize: 11, color: Colors.grey)),
+                  style: const TextStyle(fontSize: 11, color: Colors.grey)),
             ]),
           ),
         Expanded(
@@ -2234,16 +2243,16 @@ class _MailListScreenState extends State<MailListScreen> {
                 ? ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     children: [
-                      SizedBox(height: 120),
+                      const SizedBox(height: 120),
                       Center(child: Icon(Icons.mail_outline, size: 60, color: Colors.grey.withOpacity(0.5))),
                       const SizedBox(height: 20),
                        Center(child: Text(tr('收件箱还没有邮件'),
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w500))),
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500))),
                       const SizedBox(height: 8),
                        Center(child: Text(
                         tr('下拉即可从服务器收取邮件\n也可以点右上角的同步按钮'),
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 13, color: Colors.grey, height: 1.5),
+                        style: const TextStyle(fontSize: 13, color: Colors.grey, height: 1.5),
                       )),
                     ],
                   )
@@ -2668,7 +2677,7 @@ class DetailScreen extends StatelessWidget {
                 Text(trf('判断依据：{0}', [mail.risk.reason]), style: const TextStyle(fontSize: 13)),
                 const SizedBox(height: 4),
                  Text(tr('提示：AI 仅做来源风险提示，请自行核实后再操作。'),
-                    style: TextStyle(fontSize: 12, color: Colors.grey)),
+                    style: const TextStyle(fontSize: 12, color: Colors.grey)),
               ]),
             ),
           ]),
@@ -2686,8 +2695,8 @@ class DetailScreen extends StatelessWidget {
               children: [
                  Center(
                   child: Padding(
-                    padding: EdgeInsets.only(right: 12),
-                    child: Text(tr('附件'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    padding: const EdgeInsets.only(right: 12),
+                    child: Text(tr('附件'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                   ),
                 ),
                 ...mail.attachments.map((name) => Padding(
@@ -2728,7 +2737,7 @@ class DetailScreen extends StatelessWidget {
             ],
             OutlinedButton.icon(
               icon: const Icon(Icons.delete_outline), label:  Text(tr('删除（移入回收站）')),
-              style: OutlinedButton.styleFrom(primary: gRed),
+              style: OutlinedButton.styleFrom(foregroundColor: gRed),
               onPressed: doDelete,
             ),
           ]),
@@ -2922,10 +2931,10 @@ class _ComposeScreenState extends State<ComposeScreen> {
             _buildFromPicker(context),
             const SizedBox(height: 18),
             TextField(controller: _to,
-                decoration:  InputDecoration(labelText: tr('收件人'), prefixIcon: Icon(Icons.person_outline))),
+                decoration:  InputDecoration(labelText: tr('收件人'), prefixIcon: const Icon(Icons.person_outline))),
             const SizedBox(height: 16),
             TextField(controller: _subject,
-                decoration:  InputDecoration(labelText: tr('主题'), prefixIcon: Icon(Icons.subject))),
+                decoration:  InputDecoration(labelText: tr('主题'), prefixIcon: const Icon(Icons.subject))),
             const SizedBox(height: 16),
             Expanded(child: TextField(controller: _body, maxLines: null, expands: true,
                 textAlignVertical: TextAlignVertical.top,
@@ -3098,15 +3107,17 @@ Future<Map<String, String>?> _fetchLatestRelease() async {
 /// 点击「检查更新」：查询最新版本并弹窗反馈。
 Future<void> checkForUpdate(BuildContext context) async {
   final messenger = ScaffoldMessenger.of(context);
+  final navigator = Navigator.of(context);
   messenger.showSnackBar( SnackBar(
-    content: Text(tr('正在检查更新…')), duration: Duration(seconds: 1)));
+    content: Text(tr('正在检查更新…')), duration: const Duration(seconds: 1)));
 
   final latest = await _fetchLatestRelease();
+  if (!navigator.mounted) return;
 
   if (latest == null) {
     // 网络受限时不再只弹一句「检查网络」，而是给出当前版本并提供手动查看入口。
     await showDialog<void>(
-      context: context,
+      context: navigator.context,
       builder: (ctx) => AlertDialog(
         title:  Text(tr('检查更新')),
         content: Column(
@@ -3122,8 +3133,9 @@ Future<void> checkForUpdate(BuildContext context) async {
           TextButton(onPressed: () => Navigator.pop(ctx), child:  Text(tr('取消'))),
           TextButton(
             onPressed: () async {
+              final nav = Navigator.of(ctx);
               try { await launchUrl(Uri.parse(githubUrl), mode: LaunchMode.externalApplication); } catch (_) {}
-              Navigator.pop(ctx);
+              if (nav.mounted) nav.pop();
             },
             child:  Text(tr('前往仓库')),
           ),
@@ -3137,8 +3149,9 @@ Future<void> checkForUpdate(BuildContext context) async {
   final url = latest['url']!;
   final hasNew = _compareVersion(remote, appVersion) > 0;
 
+  if (!navigator.mounted) return;
   await showDialog<void>(
-    context: context,
+    context: navigator.context,
     builder: (ctx) => AlertDialog(
       title: Text(hasNew ? tr('发现新版本') : tr('已是最新版本')),
       content: Column(
@@ -3159,9 +3172,10 @@ Future<void> checkForUpdate(BuildContext context) async {
         if (hasNew)
           TextButton(
             onPressed: () async {
+              final nav = Navigator.of(ctx);
               final uri = Uri.parse(url);
               try { await launchUrl(uri, mode: LaunchMode.externalApplication); } catch (_) {}
-              Navigator.pop(ctx);
+              if (nav.mounted) nav.pop();
             },
             child:  Text(tr('前往下载')),
           ),
@@ -3726,7 +3740,7 @@ class _ColorPad extends StatelessWidget {
               DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(16),
-                  gradient: LinearGradient(
+                  gradient: const LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [Colors.transparent, Colors.black],
@@ -3792,7 +3806,7 @@ class _HueSlider extends StatelessWidget {
                 height: thickness - 8,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular((thickness - 8) / 2),
-                  gradient: LinearGradient(colors: _rainbow),
+                  gradient: const LinearGradient(colors: _rainbow),
                 ),
               ),
               Positioned(
@@ -4105,8 +4119,8 @@ class SettingsScreen extends StatelessWidget {
             const Divider(height: 8),
           ],
            Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Text(tr('账号'), style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(tr('账号'), style: const TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
           ),
           ...store.accounts.map(
             (a) => ListTile(
@@ -4142,8 +4156,8 @@ class SettingsScreen extends StatelessWidget {
           const Divider(height: 32),
 
            Padding(
-            padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Text(tr('语言'), style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+            child: Text(tr('语言'), style: const TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
           ),
           ValueListenableBuilder<String>(
             valueListenable: appLanguageNotifier,
@@ -4163,8 +4177,8 @@ class SettingsScreen extends StatelessWidget {
           const Divider(height: 32),
 
            Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(tr('其他'), style: TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(tr('其他'), style: const TextStyle(fontSize: 13, color: Colors.grey, fontWeight: FontWeight.w500)),
           ),
           ListTile(
             leading: CircleAvatar(
@@ -4254,7 +4268,7 @@ class AboutScreen extends StatelessWidget {
               style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline)),
           const SizedBox(height: 8),
            Text(tr('一个 App，收下所有邮箱。支持收件、发件、星标、滑动操作与 AI 来源分析。'),
-              textAlign: TextAlign.center, style: TextStyle(fontSize: 14, height: 1.6)),
+              textAlign: TextAlign.center, style: const TextStyle(fontSize: 14, height: 1.6)),
           const SizedBox(height: 24),
           Card(
             child: ListTile(
@@ -4286,7 +4300,7 @@ class AboutScreen extends StatelessWidget {
            Text(
             tr('直接连接你的邮箱服务器收发邮件，凭据仅保存在本机。AI 来源分析在手机本地完成，不联网。'),
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 12, color: Colors.grey, height: 1.5),
+            style: const TextStyle(fontSize: 12, color: Colors.grey, height: 1.5),
           ),
         ],
       ),

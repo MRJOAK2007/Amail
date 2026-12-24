@@ -6,9 +6,7 @@
 // 新增一种语言：复制一份 [_en] 这样的字典，并在 [_dicts] 与 [languageOptions]
 // 中登记即可。
 
-import 'dart:ui' show window;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 /// 当前语言设置：'system'（跟随系统）、'zh'（简体中文）、'en'（English）。
